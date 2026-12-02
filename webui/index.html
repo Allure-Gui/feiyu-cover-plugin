@@ -206,6 +206,17 @@
   .tag.warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-line)}
   .tag.accent{background:var(--accent-soft);color:var(--accent-deep);border-color:var(--accent-line)}
 
+  .api-upd-banner{
+    display:none;align-items:center;gap:10px;flex-wrap:wrap;
+    margin:0 0 14px;padding:10px 14px;border-radius:var(--radius);
+    background:linear-gradient(180deg,#fffaf0 0%,#fdf4e3 100%);
+    border:1px solid var(--warn-line);color:var(--ink);
+    box-shadow:var(--shadow);font-size:12.5px;
+  }
+  .api-upd-banner.on{display:flex}
+  .api-upd-banner .upd-msg{flex:1 1 260px;min-width:0;line-height:1.45}
+  .api-upd-banner .upd-actions{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+
   .sec-label{
     font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.8px;
     margin:0 0 7px;display:flex;align-items:center;justify-content:space-between;
@@ -282,29 +293,16 @@
     padding:10px 12px;margin-top:10px;
     transition:border-color .18s ease, background .18s ease;
   }
-  .pitch-box.auto-on .pitch-manual-val,
-  .pitch-box.auto-on .chips,
-  .pitch-box.auto-on input[type=range]{
-    opacity:.42;pointer-events:none;filter:grayscale(.75);
-  }
-  .pitch-box.auto-on .chip,.pitch-box.auto-on input[type=range]{cursor:not-allowed}
-  .pitch-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .pitch-top{display:flex;align-items:center;justify-content:space-between;gap:7px;flex-wrap:wrap}
   .pitch-top .k{font-size:12px;font-weight:600;color:var(--ink);letter-spacing:.3px}
+  .pitch-top select{width:auto;min-width:10em;max-width:100%}
+  .pitch-manual{margin-top:8px}
   .val-pill{
     font-size:11px;font-weight:600;color:var(--accent-deep);font-family:var(--mono);
     background:#fff;border:1px solid var(--accent-line);
     padding:1px 8px;border-radius:7px;min-width:46px;text-align:center;
     transition:opacity .18s ease, filter .18s ease;
   }
-  .chips{display:inline-flex;gap:3px;margin-left:2px;transition:opacity .18s ease, filter .18s ease}
-  .chip{
-    border:1px solid var(--line-strong);background:#fff;color:var(--muted);
-    font-size:10.5px;padding:1.5px 7px;border-radius:6px;cursor:pointer;font-family:inherit;transition:.15s var(--ease);
-  }
-  .chip:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent-deep)}
-  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:500}
-  .chip:disabled{cursor:not-allowed}
-  .auto-pitch-wrap{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-2);cursor:pointer}
 
   .param-grid{
     display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px;
@@ -430,7 +428,7 @@
   .src-badge.bilibili{background:#fbeef4;color:#b0466f}
 
   .mode-seg{
-    display:grid;grid-template-columns:1fr 1fr;gap:4px;
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
     padding:3px;background:rgba(27,34,51,.04);border:1px solid var(--line);border-radius:11px;
     margin-top:12px;
   }
@@ -444,6 +442,22 @@
     box-shadow:0 1px 2px rgba(27,34,51,.06), 0 2px 8px -2px rgba(27,34,51,.10);
   }
   .mode-seg button span{font-size:10.5px;opacity:.65;margin-left:4px;font-weight:400}
+
+  .workbench-fields{display:flex;flex-wrap:wrap;gap:7px 9px;align-items:end}
+  .workbench-fields[hidden],#comparisonPanel[hidden]{display:none}
+  .workbench-fields + .workbench-fields{margin-top:7px}
+  .workbench-fields label{flex:1 1 95px;min-width:0;font-size:11px;color:var(--ink-2)}
+  .workbench-fields label > :is(input,select){display:block;margin-top:3px}
+  .workbench-readout{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+  #comparisonTracks{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+  #comparisonTracks:empty{display:none}
+  #comparisonAudio{width:100%;height:34px;margin-top:7px}
+  details.adv #comparisonMetrics summary{padding:5px 0 0}
+  :is(#routeWorkbench,#tuningWorkbench,#pinnedLibBox,#comparisonPanel,#comparisonMetrics) > summary::after{
+    content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1px 1px 0;
+    transform:rotate(45deg);margin:0 3px 3px;
+  }
+  :is(#routeWorkbench,#tuningWorkbench,#pinnedLibBox,#comparisonPanel,#comparisonMetrics)[open] > summary::after{transform:rotate(225deg);margin-bottom:0}
 
   /* ---- 声学监视器（深色控制台） ---- */
   .monitor{
@@ -638,6 +652,80 @@
     padding:9px 11px;border-radius:8px;cursor:pointer;font-size:12.5px;transition:.15s var(--ease);
   }
   .sess-item:hover{background:#fff;box-shadow:var(--shadow-sm)}
+
+  /* ---- 显卡算力档位 & 清爽声学摘要 ---- */
+  .compute-box{
+    margin-top:9px;padding-top:9px;border-top:1px dashed var(--line);
+  }
+  .compute-hd{
+    display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;
+    font-size:11.5px;color:var(--muted);
+  }
+  .compute-hd b{color:var(--ink);font-weight:600}
+  .compute-seg{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:4px;
+    background:var(--well);border:1px solid var(--line);border-radius:10px;padding:3px;
+  }
+  .compute-seg button{
+    border:none;background:transparent;border-radius:7px;padding:6px 4px;cursor:pointer;
+    font-family:inherit;font-size:11px;font-weight:600;color:var(--muted);
+    display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.25;
+    transition:.18s var(--ease);
+  }
+  .compute-seg button small{font-size:9.5px;font-weight:500;opacity:.75}
+  .compute-seg button:hover{color:var(--ink);background:rgba(255,255,255,.55)}
+  .compute-seg button.on{
+    background:#fff;color:var(--accent-deep, var(--ink));
+    box-shadow:0 2px 6px rgba(27,34,51,.08);border:1px solid var(--accent-line);
+  }
+  .compute-seg button:disabled{opacity:.55;cursor:wait}
+  .compute-desc{
+    margin-top:6px;font-size:10.5px;color:var(--muted);line-height:1.5;
+  }
+  .diag-pills{
+    display:flex;flex-wrap:wrap;gap:5px;margin-top:9px;
+  }
+  .diag-pill{
+    display:inline-flex;align-items:center;padding:2.5px 8px;border-radius:999px;
+    font-size:11px;font-weight:600;line-height:1.35;
+    background:var(--well);color:var(--ink);border:1px solid var(--line);
+  }
+  .diag-pill.ok{background:rgba(47,138,99,.10);color:#236c4d;border-color:rgba(47,138,99,.25)}
+  .diag-pill.accent{background:rgba(193,157,96,.14);color:#7b581e;border-color:rgba(193,157,96,.35)}
+  .diag-readout{
+    margin-top:0;padding:8px 10px;border-radius:9px;background:var(--well);
+    border:1px solid var(--line);font-size:11.5px;line-height:1.68;color:var(--muted);
+    white-space:pre-line;word-break:break-word;
+  }
+  .search-item.unplayable{opacity:.62}
+  .unavail-tag{
+    flex:0 0 auto;font-size:10px;font-weight:600;padding:2px 6px;border-radius:999px;
+    background:rgba(148,163,184,.16);color:var(--muted);border:1px solid var(--line);
+    white-space:nowrap;
+  }
+  .avail-tag{
+    flex:0 0 auto;font-size:10px;font-weight:600;padding:2px 6px;border-radius:999px;
+    background:rgba(47,138,99,.12);color:#267352;border:1px solid rgba(47,138,99,.28);
+    white-space:nowrap;
+  }
+  .pin-btn{
+    flex:0 0 auto;border:1px solid var(--line);background:rgba(255,255,255,.72);
+    color:var(--muted);font-size:10.5px;padding:3px 7px;border-radius:999px;
+    cursor:pointer;font-family:inherit;white-space:nowrap;transition:.16s var(--ease);
+  }
+  .pin-btn:hover{border-color:var(--gold-line);color:#8e6f3c;background:var(--gold-soft)}
+  .pin-btn.pinned{
+    border-color:var(--gold-line);background:var(--gold-soft);color:#8e6f3c;font-weight:600;
+  }
+  .pin-btn:disabled{opacity:.55;cursor:wait}
+  .pinned-lib-list{display:flex;flex-direction:column;gap:4px;max-height:132px;overflow-y:auto;margin-top:6px}
+  .pinned-lib-row{
+    display:flex;align-items:center;gap:6px;padding:5px 7px;border-radius:8px;
+    background:var(--well);border:1px solid var(--line);font-size:11px;
+  }
+  .pinned-lib-row .pl-info{flex:1;min-width:0}
+  .pinned-lib-row .pl-title{font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pinned-lib-row .pl-sub{font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body>
@@ -676,6 +764,15 @@
 </header>
 
 <main>
+  <div class="api-upd-banner" id="apiUpdateBanner" role="status" aria-live="polite">
+    <span class="tag warn" id="apiUpdateTag">后端更新</span>
+    <span class="upd-msg" id="apiUpdateMsg"></span>
+    <div class="upd-actions">
+      <button class="btn primary sm" id="btnApiUpdateRun">一键更新后端</button>
+      <button class="btn sm" id="btnApiUpdateCopy" style="display:none">复制升级命令</button>
+      <button class="btn ghost sm" id="btnApiUpdateDismiss">稍后</button>
+    </div>
+  </div>
   <!-- ==================== TAB 1: 音色路由 ==================== -->
   <section class="pane on" id="pane-route">
     <div class="grid-route">
@@ -717,6 +814,25 @@
 
             <!-- Layer 3: 核心声学参数 -->
             <div id="routeParams"></div>
+            <details class="adv" id="routeWorkbench" style="margin-top:8px">
+              <summary>高级调音（随预设保存）</summary>
+              <div class="adv-stack">
+                <div class="workbench-fields">
+                  <label>八度修复<select id="routeOctaveRepair">
+                    <option value="">服务默认</option>
+                    <option value="legacy">传统</option>
+                    <option value="off">关闭</option>
+                    <option value="conservative">保守</option>
+                  </select></label>
+                  <label>混音风格<select id="routeMixProfile">
+                    <option value="">服务默认</option>
+                    <option value="classic">经典</option>
+                    <option value="soft">柔和</option>
+                  </select></label>
+                </div>
+                <div class="p-hint">修改后点右上角「保存并生效」应用到群聊，或点下方「存为预设」保存。</div>
+              </div>
+            </details>
             <div style="display:flex;justify-content:flex-end;margin-top:10px">
               <button class="btn sm" id="btnPresetSave" title="保存当前模型和整套音色参数">存为预设</button>
             </div>
@@ -751,7 +867,19 @@
               <span class="k">任务队列</span>
               <span class="v mono" id="queueState">0</span>
             </div>
-            <button class="btn sm block" id="btnUnload" style="margin-top:7px;padding:6px 10px;font-size:12px" title="立即退出热驻留 RVC 进程以释放全部显存">
+            <div class="compute-box">
+              <div class="compute-hd">
+                <b>显卡算力档位</b>
+                <span class="tag" id="computeRecTag">推荐 · 桌面护航</span>
+              </div>
+              <div class="compute-seg" id="computeSeg" role="group" aria-label="显卡算力档位">
+                <button type="button" data-profile="eco" class="on"><span>桌面护航</span><small>8GB 推荐</small></button>
+                <button type="button" data-profile="balanced"><span>均衡加速</span><small>12–16GB</small></button>
+                <button type="button" data-profile="turbo"><span>满血算力</span><small>24GB+ 4090/5090</small></button>
+              </div>
+              <div class="compute-desc" id="computeDesc">分离前释放 RVC 显存，低优先级限 4 核，保障 8GB 显卡与桌面流畅。</div>
+            </div>
+            <button class="btn sm block" id="btnUnload" style="margin-top:8px;padding:6px 10px;font-size:12px" title="立即退出热驻留 RVC 进程以释放全部显存">
               释放 RVC 显存
             </button>
           </div>
@@ -773,8 +901,12 @@
             <div class="btn-tri push-bottom">
               <button class="btn sm" id="btnSaveCacheCfg">保存阈值</button>
               <button class="btn sm" id="btnCleanCache" title="按保存的阈值清理，可能删除旧任务及其成品">按阈值清理</button>
-              <button class="btn sm danger" id="btnWipeCache" title="强制清理缓存，不按保留天数或任务数删除旧任务">清空缓存</button>
+              <button class="btn sm danger" id="btnWipeCache" title="强制清理缓存，保留作品目录与常唱曲库">清空缓存</button>
             </div>
+            <details class="adv" id="pinnedLibBox" style="margin-top:8px">
+              <summary>常唱曲库（已锁定 <span id="pinnedLibCount">0</span> 首 · 分离缓存免清理）</summary>
+              <div id="pinnedLibList" class="pinned-lib-list"><div class="empty" style="padding:10px 6px">暂无已固定的常唱曲目</div></div>
+            </details>
           </div>
         </div>
       </div>
@@ -789,11 +921,11 @@
           <div class="hd">
             <div class="hd-title">
               <h2>独立试听台</h2>
-              <span class="tag">独立草稿</span>
+              <span class="tag" id="playDraftBadge">独立草稿</span>
             </div>
             <div class="right">
-              <button class="btn ghost sm" id="btnReset" title="从音色路由复制当前参数">同步路由</button>
-              <button class="btn sm" id="btnApplyToRoute" title="把当前试听参数一键保存为群聊生效音色">应用到路由</button>
+              <button class="btn ghost sm" id="btnReset" title="载入当前群聊点歌的音色参数">载入群聊设置</button>
+              <button class="btn sm" id="btnApplyToRoute" title="保存试听音色和变调设置，供群聊点歌使用">同步到群聊</button>
             </div>
           </div>
 
@@ -831,8 +963,23 @@
 
             <!-- Preview Mode -->
             <div class="mode-seg" id="modeSeg">
-              <button type="button" class="on" data-sec="60">极速试听 <span>60秒 · 约15s</span></button>
-              <button type="button" data-sec="0">完整整曲 <span>可保存 / 推群</span></button>
+              <button type="button" class="on" data-sec="60">快速试听 <span>60秒 · 音质参考</span></button>
+              <button type="button" data-sec="0">完整整曲 <span>完整链路 · 推荐验收</span></button>
+              <button type="button" data-sec="short">短句调音 <span>5–15秒 · 音质参考</span></button>
+            </div>
+            <div class="workbench-fields" id="tuningRange" hidden style="margin-top:8px">
+              <label>短句起点（秒）<input id="tuningStart" type="number" min="0" max="3600" step="0.001" value="0"></label>
+              <label>短句时长（秒）<input id="tuningSeconds" type="number" min="5" max="15" step="1" value="10"></label>
+            </div>
+            <div class="p-hint">快速试听和短句为节省时间会先截取片段再分离，且不走完整整曲人声提纯链路；听感可能与整曲成品不同。确认音质请选「完整整曲」。</div>
+
+            <!-- Draft Preset -->
+            <div class="preset-bar" style="margin-top:9px">
+              <span class="lbl">试听预设</span>
+              <select id="playPresetSelect" title="选择预设载入独立试听草稿，不影响群聊设置"><option value="">（正在读取预设…）</option></select>
+              <button class="btn sm" id="btnPlayPresetLoad" title="仅载入到当前试听草稿，不修改群聊生效音色">载入</button>
+              <button class="btn ghost sm" id="btnPlayPresetExit" style="display:none" title="退出试听预设，恢复载入前自己的试听草稿">退出预设</button>
+              <button class="btn ghost sm" id="btnPlayPresetSave" title="把当前试听草稿保存为新的命名预设">存为预设</button>
             </div>
 
             <!-- Draft Model -->
@@ -843,6 +990,26 @@
 
             <!-- Draft Params -->
             <div id="playParams"></div>
+
+            <details class="adv" id="tuningWorkbench" style="margin-top:8px">
+              <summary>高级调音（随预设保存）</summary>
+              <div class="adv-stack">
+                <div class="workbench-fields">
+                  <label>八度修复<select id="tuningOctaveRepair">
+                    <option value="">服务默认</option>
+                    <option value="legacy">传统</option>
+                    <option value="off">关闭</option>
+                    <option value="conservative">保守</option>
+                  </select></label>
+                  <label>混音风格<select id="tuningMixProfile">
+                    <option value="">服务默认</option>
+                    <option value="classic">经典</option>
+                    <option value="soft">柔和</option>
+                  </select></label>
+                </div>
+                <div class="p-hint">属于当前音色参数的一部分，会随「存为预设」与「同步到群聊」一起保存。</div>
+              </div>
+            </details>
 
             <div class="push-bottom">
               <button class="btn primary block" id="btnRender" style="padding:8.5px 14px">开始生成试听</button>
@@ -886,6 +1053,31 @@
                 推送到群聊
               </button>
             </div>
+            <div class="diag-pills" id="jobTuningSummary" hidden></div>
+            <details class="adv" id="jobTuningDetails" hidden>
+              <summary>声学与缓存诊断</summary>
+              <div class="adv-stack">
+                <div class="diag-readout" id="jobTuningMeta"></div>
+              </div>
+            </details>
+            <details class="adv" id="comparisonPanel" hidden>
+              <summary>片段对比</summary>
+              <div class="adv-stack">
+                <div class="workbench-fields">
+                  <label>起点（秒）<input id="comparisonStart" type="number" min="0" max="3600" step="0.001" value="0"></label>
+                  <label>时长（秒）<input id="comparisonSeconds" type="number" min="5" max="15" step="1" value="10"></label>
+                  <button type="button" class="btn sm" id="btnLoadComparison">载入对比</button>
+                </div>
+                <div class="p-hint workbench-readout" id="comparisonSource"></div>
+                <div class="p-hint workbench-readout" id="comparisonStatus" role="status"></div>
+                <div id="comparisonTracks" role="group" aria-label="对比轨道"></div>
+                <audio id="comparisonAudio" controls preload="metadata" aria-label="对比试听" hidden></audio>
+                <details id="comparisonMetrics" hidden>
+                  <summary>音频指标</summary>
+                  <div class="p-hint workbench-readout" id="comparisonMetricsText"></div>
+                </details>
+              </div>
+            </details>
           </div>
         </div>
 
@@ -1101,6 +1293,22 @@
   </div>
 </div>
 
+<!-- 后端版本 / 更新冲突引导弹窗 -->
+<div class="modal-bg" id="apiConflictModal" role="dialog" aria-modal="true" aria-labelledby="apiConflictTitle">
+  <div class="modal" style="max-width:460px">
+    <div class="m-hd" id="apiConflictTitle">后端 API 版本与更新冲突</div>
+    <div class="m-bd">
+      <div id="apiConflictDesc" style="font-size:13px;line-height:1.6;color:var(--ink)"></div>
+      <div id="apiConflictCmdBox" style="display:none;margin-top:10px;padding:9px 11px;border-radius:9px;background:var(--well);border:1px solid var(--line-strong);font-size:11.5px;line-height:1.5;word-break:break-all" class="mono"></div>
+    </div>
+    <div class="m-ft">
+      <button class="btn sm" data-close="apiConflictModal" id="btnConflictClose">知道了</button>
+      <button class="btn sm" id="btnConflictCopy" style="display:none">复制升级指引</button>
+      <button class="btn primary sm" id="btnConflictUpdate" style="display:none">立即一键更新</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
   "use strict";
@@ -1121,6 +1329,7 @@
   var S = {
     live:{}, savedSnap:"", draft:{}, defaults:{}, limits:{}, models:[], f0:[],
     previewSeconds: 60,
+    shortPhrase: false,
     selectedTrack: null,
     activeJobId: "",
     activeJobRunning: false,
@@ -1129,7 +1338,10 @@
     timer: null,
     healthTimer: null,
     wasOnline: false,
-    sessions: []
+    sessions: [],
+    apiUpdate: null,
+    apiUpdateDismissedVer: "",
+    apiUpdateWasRunning: false
   };
 
   function toast(msg, bad, ms){
@@ -1182,8 +1394,10 @@
     ]);
   }
   function canonicalVoice(v){
-    var keys = ["model","index","pitch","auto_pitch","index_rate","protect","volume_envelope",
-                "f0_method","f0_autotune","f0_autotune_strength","formant_shifting","formant_qfrency","vocal_reverb"];
+    var keys = ["model","index","pitch","auto_pitch","pitch_mode","octave_repair","mix_profile",
+                "index_rate","protect","volume_envelope",
+                "f0_method","f0_autotune","f0_autotune_strength",
+                "formant_shifting","formant_qfrency","formant_timbre","vocal_reverb"];
     var o = {};
     keys.forEach(function(k){ if(v[k] !== undefined) o[k] = v[k]; });
     return JSON.stringify(o);
@@ -1202,9 +1416,9 @@
     var compact = !!opts.compact;
     var lim = S.limits || {};
     function rangeVal(k, def){ return target[k] !== undefined ? target[k] : (S.defaults[k] !== undefined ? S.defaults[k] : def); }
-    var autoPitch = !!rangeVal("auto_pitch", true);
-    var pitch = autoPitch ? 0 : Number(rangeVal("pitch", 0));
-    if(autoPitch && target.pitch !== 0) target.pitch = 0;
+    var pitch = Number(rangeVal("pitch", 0));
+    var pitchMode = pitchModeFor(rangeVal("auto_pitch", true), pitch);
+    var manual = pitchMode === "manual";
     var formantOn = !!rangeVal("formant_shifting", false);
     var autotuneOn = !!rangeVal("f0_autotune", false);
     var reverbOn = rangeVal("vocal_reverb", true) !== false;
@@ -1220,22 +1434,20 @@
 
     var pLim = lim.pitch || [-12, 12];
     var h = ''
-      + '<div class="pitch-box'+(autoPitch?" auto-on":"")+'" data-pitch-box>'
-      +   '<div class="pitch-top">'
-      +     '<span class="k">变调 Pitch</span>'
-      +     '<span class="val-pill mono pitch-manual-val" data-badge="pitch">'+(autoPitch ? "自动" : ((pitch>0?"+":"")+pitch+" 半音"))+'</span>'
-      +     '<div class="chips">'
-      +       '<button type="button" class="chip'+(!autoPitch && pitch===-12?" on":"")+'" data-pitch="-12"'+(autoPitch?" disabled":"")+'>-12</button>'
-      +       '<button type="button" class="chip'+(!autoPitch && pitch===0?" on":"")+'" data-pitch="0"'+(autoPitch?" disabled":"")+'>0 原调</button>'
-      +       '<button type="button" class="chip'+(!autoPitch && pitch===12?" on":"")+'" data-pitch="12"'+(autoPitch?" disabled":"")+'>+12 男转女</button>'
-      +     '</div>'
-      +     '<label class="auto-pitch-wrap" title="开启后自动检测音色舒适音域与原唱高音峰值，无需手动调半音；关闭后可手动滑动调节">'
-      +       '<span>智能变调</span>'
-      +       '<span class="switch"><input type="checkbox" data-input="auto_pitch"'+(autoPitch?" checked":"")+'><span class="sl"></span></span>'
-      +     '</label>'
+      + '<div class="pitch-box">'
+      +   '<label class="pitch-top">'
+      +     '<span class="k">变调</span>'
+      +     '<select data-input="pitch_mode">'
+      +       '<option value="auto"'+(pitchMode === "auto" ? ' selected' : '')+'>自动选调</option>'
+      +       '<option value="original"'+(pitchMode === "original" ? ' selected' : '')+'>保留原调</option>'
+      +       '<option value="manual"'+(manual ? ' selected' : '')+'>手动变调</option>'
+      +     '</select>'
+      +   '</label>'
+      +   '<div class="pitch-manual" data-manual-pitch'+(manual ? '' : ' hidden')+'>'
+      +     '<div class="p-head"><span class="k">移调量</span><span class="val-pill" data-badge="pitch"></span></div>'
+      +     '<input type="range" data-input="pitch" aria-label="移调量（半音）" min="'+pLim[0]+'" max="'+pLim[1]+'" step="1" value="'+pitch+'"'+(manual ? '' : ' disabled')+'>'
+      +     '<div class="p-hint">0 半音等同原调。</div>'
       +   '</div>'
-      +   '<input type="range" data-input="pitch" min="'+pLim[0]+'" max="'+pLim[1]+'" step="1" value="'+pitch+'"'+(autoPitch?" disabled":"")+'>'
-      +   '<div class="p-hint" data-pitch-hint>'+(autoPitch ? "已开启智能变调：自动匹配音色舒适音域（关闭开关可手动调半音）。" : "手动变调半音；非八度移调时伴奏自动同调跟随。")+'</div>'
       + '</div>';
 
     var cards = [
@@ -1306,44 +1518,53 @@
 
     container.innerHTML = h;
 
-    // Bind ranges
-    container.querySelectorAll('input[type=range]').forEach(function(inp){
+    var pitchSelect = container.querySelector('select[data-input="pitch_mode"]');
+    var pitchSlider = container.querySelector('input[data-input="pitch"]');
+    var manualGroup = container.querySelector('[data-manual-pitch]');
+    var pitchBadge = container.querySelector('[data-badge="pitch"]');
+    if(pitchSelect && pitchSlider && manualGroup && pitchBadge){
+      var manualPitch = pitch;
+      function paintManualPitch(){
+        pitchSlider.value = manualPitch;
+        pitchSlider.style.setProperty("--p", pct(manualPitch, pLim[0], pLim[1]) + "%");
+        pitchBadge.textContent = (manualPitch > 0 ? "+" : "") + manualPitch + " 半音";
+      }
+      pitchSelect.addEventListener("change", function(){
+        var isManual = pitchSelect.value === "manual";
+        target.auto_pitch = pitchSelect.value === "auto";
+        target.pitch = isManual ? manualPitch : 0;
+        manualGroup.hidden = !isManual;
+        pitchSlider.disabled = !isManual;
+        if(isManual) paintManualPitch();
+        if(onChange) onChange();
+      });
+      pitchSlider.addEventListener("input", function(){
+        manualPitch = Number(pitchSlider.value);
+        target.pitch = manualPitch;
+        target.auto_pitch = false;
+        paintManualPitch();
+        if(onChange) onChange();
+      });
+      paintManualPitch();
+    }
+
+    // Bind other ranges
+    container.querySelectorAll('input[type=range]:not([data-input="pitch"])').forEach(function(inp){
       var k = inp.getAttribute("data-input");
-      var cl = lim[k] || (k === "pitch" ? [-12, 12] : [0, 1]);
+      var cl = lim[k] || [0, 1];
       inp.style.setProperty("--p", pct(inp.value, cl[0], cl[1]) + "%");
       inp.addEventListener("input", function(){
         var v = Number(inp.value);
-        target[k] = (k === "pitch") ? Math.round(v) : Math.round(v * 100) / 100;
+        target[k] = Math.round(v * 100) / 100;
         var badge = container.querySelector('[data-badge="'+k+'"]');
-        if(badge){
-          badge.textContent = (k === "pitch") ? ((target[k]>0?"+":"") + target[k] + " 半音") : target[k].toFixed(2);
-        }
+        if(badge) badge.textContent = target[k].toFixed(2);
         inp.style.setProperty("--p", pct(v, cl[0], cl[1]) + "%");
-        if(k === "pitch") syncPitchUI(container, target);
-        if(onChange) onChange();
-      });
-    });
-
-    // Pitch quick chips
-    container.querySelectorAll('.chip[data-pitch]').forEach(function(btn){
-      btn.addEventListener("click", function(){
-        if(target.auto_pitch) return;
-        var pv = parseInt(btn.getAttribute("data-pitch"), 10);
-        target.pitch = pv;
-        var inp = container.querySelector('input[data-input="pitch"]');
-        if(inp){
-          inp.value = pv;
-          inp.style.setProperty("--p", pct(pv, pLim[0], pLim[1]) + "%");
-        }
-        var badge = container.querySelector('[data-badge="pitch"]');
-        if(badge) badge.textContent = (pv>0?"+":"") + pv + " 半音";
-        syncPitchUI(container, target);
         if(onChange) onChange();
       });
     });
 
     // Switches
-    ["auto_pitch","formant_shifting","vocal_reverb","f0_autotune"].forEach(function(k){
+    ["formant_shifting","vocal_reverb","f0_autotune"].forEach(function(k){
       var sw = container.querySelector('input[data-input="'+k+'"]');
       if(!sw) return;
       sw.addEventListener("change", function(){
@@ -1364,10 +1585,6 @@
             if(r2) r2.disabled = !sw.checked;
           }
         }
-        if(k === "auto_pitch"){
-          if(sw.checked) target.pitch = 0;
-          syncPitchUI(container, target, pLim);
-        }
         if(onChange) onChange();
       });
     });
@@ -1377,34 +1594,6 @@
       target.f0_method = f0Sel.value;
       if(onChange) onChange();
     });
-  }
-
-  function syncPitchUI(container, target, pLim){
-    var lim = pLim || (S.limits && S.limits.pitch) || [-12, 12];
-    var autoOn = !!target.auto_pitch;
-    var pv = autoOn ? 0 : Number(target.pitch || 0);
-    var box = container.querySelector('[data-pitch-box]');
-    if(box) box.classList.toggle("auto-on", autoOn);
-    var inp = container.querySelector('input[data-input="pitch"]');
-    if(inp){
-      inp.disabled = autoOn;
-      inp.value = pv;
-      inp.style.setProperty("--p", pct(pv, lim[0], lim[1]) + "%");
-    }
-    var badge = container.querySelector('[data-badge="pitch"]');
-    if(badge){
-      badge.textContent = autoOn ? "自动" : ((pv>0?"+":"") + pv + " 半音");
-    }
-    container.querySelectorAll('.chip[data-pitch]').forEach(function(c){
-      c.disabled = autoOn;
-      c.classList.toggle("on", !autoOn && parseInt(c.getAttribute("data-pitch"), 10) === pv);
-    });
-    var hint = container.querySelector('[data-pitch-hint]');
-    if(hint){
-      hint.textContent = autoOn
-        ? "已开启智能变调：自动匹配音色舒适音域（关闭开关可手动调半音）。"
-        : "手动变调半音；非八度移调时伴奏自动同调跟随。";
-    }
   }
 
   // ---- Models ----
@@ -1445,6 +1634,10 @@
       $("#routeModelLabel").textContent = modelLabel(S.live.model);
       updateDirtyBadge();
     };
+    var rOct = $("#routeOctaveRepair");
+    if(rOct) rOct.value = S.live.octave_repair || "";
+    var rMix = $("#routeMixProfile");
+    if(rMix) rMix.value = S.live.mix_profile || "";
     updateDirtyBadge();
   }
 
@@ -1452,18 +1645,74 @@
     var sel = $("#playModel");
     sel.innerHTML = modelOptions();
     selectCurrent(sel, S.draft);
-    renderParams(S.draft, $("#playParams"), null, {compact: true});
-    sel.onchange = function(){ pickModel(sel, S.draft); };
+    renderParams(S.draft, $("#playParams"), function(){ bumpDraftEpoch(); syncPlayPresetSelect(); }, {compact: true});
+    sel.onchange = function(){ bumpDraftEpoch(); pickModel(sel, S.draft); syncPlayPresetSelect(); };
+    var octSel = $("#tuningOctaveRepair");
+    if(octSel) octSel.value = S.draft.octave_repair || "";
+    var mixSel = $("#tuningMixProfile");
+    if(mixSel) mixSel.value = S.draft.mix_profile || "";
+    syncPlayPresetSelect();
   }
 
   // ---- Presets ----
   var presetRequest = 0;
+  var presetSaveSource = "live";
+  var draftEpoch = 0;
+  function bumpDraftEpoch(){ draftEpoch++; }
+  S.presetMap = {};
+  S.draftBeforePreset = null;
+  S.draftPresetName = "";
+  function updatePlayPresetUi(matchedName){
+    var exitBtn = $("#btnPlayPresetExit");
+    if(exitBtn) exitBtn.style.display = S.draftBeforePreset ? "" : "none";
+    var badge = $("#playDraftBadge");
+    if(!badge) return;
+    if(S.draftPresetName){
+      if(matchedName === S.draftPresetName){
+        badge.textContent = "试听预设 · " + S.draftPresetName;
+        badge.className = "tag accent";
+      }else{
+        badge.textContent = "独立草稿（改自 " + S.draftPresetName + "）";
+        badge.className = "tag";
+      }
+    }else{
+      badge.textContent = "独立草稿";
+      badge.className = "tag";
+    }
+  }
+  function syncPlayPresetSelect(preferName){
+    var sel = $("#playPresetSelect");
+    var names = Object.keys(S.presetMap || {});
+    var matched = preferName || "";
+    if(!matched && S.draft && names.length){
+      var cur = canonicalVoice(S.draft);
+      for(var i = 0; i < names.length; i++){
+        if(S.presetMap[names[i]] && canonicalVoice(S.presetMap[names[i]]) === cur){
+          matched = names[i];
+          break;
+        }
+      }
+    }
+    if(sel && names.length){
+      var opts = names.map(function(n){
+        return '<option value="'+esc(n)+'">'+esc(n)+'</option>';
+      });
+      if(!matched){
+        opts.unshift('<option value="">（自定义试听草稿）</option>');
+      }
+      sel.innerHTML = opts.join("");
+      sel.value = (matched && S.presetMap[matched]) ? matched : "";
+    }
+    updatePlayPresetUi(matched);
+  }
   function loadPresets(preferName){
     var request = ++presetRequest;
     var retry = $("#btnPresetRetry");
     retry.style.display = "none";
     var select = $("#presetSelect");
+    var playSel = $("#playPresetSelect");
     select.innerHTML = '<option value="">（正在读取预设…）</option>';
+    if(playSel) playSel.innerHTML = '<option value="">（正在读取预设…）</option>';
     var timer;
     var timeout = new Promise(function(_, reject){
       timer = setTimeout(function(){ reject(new Error("预设列表请求超时")); }, 12000);
@@ -1475,8 +1724,15 @@
       var active = (r && r.active) || "";
       var sel = $("#presetSelect");
       var target = preferName || active || "";
+      S.presetMap = {};
+      items.forEach(function(p){
+        if(p && p.name && p.voice && typeof p.voice === "object"){
+          S.presetMap[p.name] = p.voice;
+        }
+      });
       if(!items.length){
         sel.innerHTML = '<option value="">（暂无预设）</option>';
+        if(playSel) playSel.innerHTML = '<option value="">（暂无预设）</option>';
         return r;
       }
       var opts = items.map(function(p){
@@ -1491,11 +1747,13 @@
       }else if(!target){
         sel.value = "";
       }
+      syncPlayPresetSelect();
       return r;
     }).catch(function(err){
       if(request !== presetRequest) return;
       console.warn("[麦弦] presetList 读取失败", err);
       select.innerHTML = '<option value="">（预设读取失败）</option>';
+      if(playSel) playSel.innerHTML = '<option value="">（预设读取失败）</option>';
       retry.title = String(err && err.message || err);
       retry.style.display = "";
     }).finally(function(){ clearTimeout(timer); });
@@ -1508,13 +1766,57 @@
     var name = ($("#presetName").value || "").trim();
     if(!name){ toast("先给预设起个名字", true); $("#presetName").focus(); return; }
     closeModal("nameModal");
-    rpcAction("presetSave", {name: name, payload: JSON.stringify(S.live)})
+    var fromDraft = presetSaveSource === "draft";
+    var srcVoice = fromDraft ? S.draft : S.live;
+    var snapEpoch = draftEpoch;
+    rpcAction("presetSave", {name: name, payload: JSON.stringify(srcVoice)})
       .then(function(r){
         if(!r || !r.ok) throw new Error((r && r.error) || "保存失败");
+        var stillSameDraft = fromDraft && (snapEpoch === draftEpoch);
+        if(stillSameDraft){
+          if(r.voice) S.draft = JSON.parse(JSON.stringify(r.voice));
+          S.draftPresetName = name;
+        }
         toast("预设「" + name + "」已保存");
-        return loadPresets(name);
+        return loadPresets(fromDraft ? "" : name).then(function(){
+          if(stillSameDraft && snapEpoch === draftEpoch) paintPlay();
+        });
       })
       .catch(function(e){ toast("保存失败：" + (e.message || e), true); });
+  }
+
+  function doPlayPresetLoad(){
+    var sel = $("#playPresetSelect");
+    var name = sel ? sel.value : "";
+    if(!name){ toast("先选择一个试听预设", true); return; }
+    var voice = S.presetMap && S.presetMap[name];
+    if(!voice){
+      toast("该预设缺少详细参数，请刷新预设列表后重试", true);
+      return;
+    }
+    bumpDraftEpoch();
+    if(!S.draftBeforePreset && S.draft){
+      S.draftBeforePreset = JSON.parse(JSON.stringify(S.draft));
+    }
+    S.draftPresetName = name;
+    S.draft = JSON.parse(JSON.stringify(voice));
+    paintPlay();
+    syncPlayPresetSelect(name);
+    toast("已载入试听预设「" + name + "」（点「退出预设」可随时恢复原草稿）");
+  }
+
+  function doPlayPresetExit(){
+    bumpDraftEpoch();
+    if(!S.draftBeforePreset){
+      S.draftPresetName = "";
+      syncPlayPresetSelect();
+      return;
+    }
+    S.draft = JSON.parse(JSON.stringify(S.draftBeforePreset));
+    S.draftBeforePreset = null;
+    S.draftPresetName = "";
+    paintPlay();
+    toast("已退出试听预设，恢复载入前的试听草稿");
   }
 
   function doPresetLoad(){
@@ -1613,6 +1915,40 @@
     }
     var act = sys.active_job;
     $("#queueState").textContent = act ? ("执行中 + " + (sys.queue || 0) + " 排队") : ((sys.queue || 0) + " 排队");
+    paintCompute(sys.compute);
+  }
+
+  var COMPUTE_DESC_MAP = {
+    eco: "分离前释放 RVC 显存，低优先级限 4 核，保障 8GB 显卡与桌面丝滑流畅。",
+    balanced: "放开至 8 线程与 batch=4，分离期尽量保活 RVC 省冷启，显存不足自动回退。",
+    turbo: "RVC 常驻零冷启、分离 batch=8、最高 12 线程全速运行，显存不足自动降档保底。"
+  };
+  var COMPUTE_LABEL_MAP = { eco: "桌面护航", balanced: "均衡加速", turbo: "满血算力" };
+
+  function paintCompute(comp){
+    var seg = $("#computeSeg");
+    if(!seg) return;
+    var active = (comp && comp.profile) || "eco";
+    var rec = (comp && comp.recommended_profile) || "eco";
+    $$("#computeSeg button").forEach(function(btn){
+      btn.classList.toggle("on", btn.getAttribute("data-profile") === active);
+      btn.disabled = false;
+    });
+    var recEl = $("#computeRecTag");
+    if(recEl){
+      recEl.textContent = "推荐 · " + (COMPUTE_LABEL_MAP[rec] || "桌面护航");
+      recEl.className = "tag" + (active === rec ? " ok" : " accent");
+    }
+    var descEl = $("#computeDesc");
+    if(descEl){
+      var eff = (comp && comp.effective) || {};
+      var hint = COMPUTE_DESC_MAP[active] || "";
+      if(eff.separate_batch_size){
+        hint = "当前 batch=" + eff.separate_batch_size + " · " + (eff.cpu_threads || 4) + " 线程"
+          + (eff.unload_rvc_before_sep ? " · 分离前释显存" : " · RVC 常驻保活") + "。" + hint;
+      }
+      descEl.textContent = hint;
+    }
   }
 
   function loadSystem(refresh){
@@ -1636,12 +1972,65 @@
     var meter = $("#cacheMeter");
     meter.className = "meter" + (ratio >= 92 ? " danger" : (ratio >= 75 ? " warn" : ""));
     meter.querySelector("i").style.width = (maxMb ? ratio : Math.min(100, mb / 20)) + "%";
-    desc.textContent = c.enabled
+    var pinCount = Number(cs.pinned_count || 0);
+    var pinNote = pinCount > 0
+      ? (" · 常唱曲库已锁 " + pinCount + " 首（" + Number(cs.pinned_mb || 0) + " MB，清缓存保留）")
+      : "";
+    desc.textContent = (c.enabled
       ? "自动清理已开启（0 表示该维度不限）"
-      : "自动清理已关闭";
+      : "自动清理已关闭") + pinNote;
+    var cntEl = $("#pinnedLibCount");
+    if(cntEl) cntEl.textContent = String(pinCount);
+    loadPinnedLibrary();
     if(document.activeElement !== $("#cfgAge")) $("#cfgAge").value = c.max_age_days;
     if(document.activeElement !== $("#cfgSize")) $("#cfgSize").value = c.max_size_mb;
     if(document.activeElement !== $("#cfgJobs")) $("#cfgJobs").value = c.keep_jobs;
+  }
+
+  function loadPinnedLibrary(){
+    var box = $("#pinnedLibList");
+    if(!box) return Promise.resolve();
+    return withTimeout(rpcQuery("libraryPinned"), 4000, null).then(function(r){
+      if(!r || !r.ok || !Array.isArray(r.items)) return;
+      var cntEl = $("#pinnedLibCount");
+      if(cntEl) cntEl.textContent = String(r.count || 0);
+      if(!r.items.length){
+        box.innerHTML = '<div class="empty" style="padding:10px 6px">暂无已固定的常唱曲目</div>';
+        return;
+      }
+      box.innerHTML = "";
+      r.items.forEach(function(it){
+        var row = document.createElement("div");
+        row.className = "pinned-lib-row";
+        var sub = [];
+        if(it.artist) sub.push(it.artist);
+        if(it.origin_label || it.origin) sub.push(it.origin_label || it.origin);
+        sub.push(it.sep_exists ? (Number(it.size_mb || 0) + " MB") : "分离文件缺失");
+        row.innerHTML = '<div class="pl-info"><div class="pl-title">' + esc(it.title || it.sep_id || "未命名") + '</div>'
+          + '<div class="pl-sub">' + esc(sub.join(" · ")) + '</div></div>';
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pin-btn";
+        btn.textContent = "取消常驻";
+        btn.addEventListener("click", function(){
+          btn.disabled = true;
+          rpcAction("libraryUnpin", {target: it.sep_key || it.sep_id || it.job_id || ""}).then(function(res){
+            if(res && res.ok){
+              toast("已取消《" + (it.title || "该曲目") + "》的常唱曲库锁定");
+              return withTimeout(rpcQuery("cacheStats"), 3000, null).then(function(cs){
+                if(cs) paintCacheStats(cs);
+                loadRecentJobs();
+              });
+            }
+            toast("取消失败：" + ((res && res.error) || "未知错误"), true);
+          }).catch(function(e){
+            toast("取消失败：" + (e.message || e), true);
+          }).finally(function(){ btn.disabled = false; });
+        });
+        row.appendChild(btn);
+        box.appendChild(row);
+      });
+    });
   }
 
   // Each channel owns one timer and one raw RPC, including time spent in the host queue.
@@ -1670,9 +2059,203 @@
     return stateFlight;
   }
 
+  // ---- API Update Banner & Conflict Modal ----
+  function openApiConflictModal(opts){
+    var modal = $("#apiConflictModal");
+    if(!modal) return;
+    var u = (opts && opts.apiUpdate) || S.apiUpdate || {};
+    var titleEl = $("#apiConflictTitle");
+    var descEl = $("#apiConflictDesc");
+    var cmdEl = $("#apiConflictCmdBox");
+    var copyBtn = $("#btnConflictCopy");
+    var updBtn = $("#btnConflictUpdate");
+    var closeBtn = $("#btnConflictClose");
+
+    var title = (opts && opts.title) || "后端 API 需要更新或遇到冲突";
+    var desc = (opts && opts.message) || "";
+    var cmd = (opts && opts.manualCmd) || u.manual_cmd || "";
+    var canOneclick = opts && typeof opts.canOneclick === "boolean" ? opts.canOneclick : !!u.can_oneclick_update;
+    var showRetry = !!(opts && opts.showRetry);
+    var targetVer = u.target_version || u.recommended_version || "";
+
+    if(titleEl) titleEl.textContent = title;
+    if(descEl) descEl.textContent = desc;
+    if(cmdEl){
+      if(cmd && !canOneclick){
+        cmdEl.textContent = cmd;
+        cmdEl.style.display = "block";
+      }else if(opts && opts.extraCmd){
+        cmdEl.textContent = opts.extraCmd;
+        cmdEl.style.display = "block";
+      }else{
+        cmdEl.textContent = "";
+        cmdEl.style.display = "none";
+      }
+    }
+    if(copyBtn){
+      var copyText = (cmdEl && cmdEl.style.display === "block") ? cmdEl.textContent : "";
+      copyBtn.style.display = copyText ? "" : "none";
+      copyBtn.setAttribute("data-copy-text", copyText);
+    }
+    if(updBtn){
+      if(canOneclick && !u.updating){
+        updBtn.style.display = "";
+        updBtn.disabled = false;
+        updBtn.textContent = showRetry ? "重试一键更新" : (targetVer ? ("立即一键更新至 v" + targetVer) : "立即一键更新");
+      }else{
+        updBtn.style.display = "none";
+      }
+    }
+    if(closeBtn) closeBtn.textContent = (canOneclick && !u.updating) ? "稍后" : "知道了";
+    openModal("apiConflictModal");
+  }
+
+  function maybePromptApiUpgradeConflict(errText, featureName){
+    var u = S.apiUpdate;
+    var txt = String(errText || "");
+    var looksIncompatible = /404|422|not found|不支持|缺少接口|未实现|升级/i.test(txt);
+    if(!u || !u.needs_update || !looksIncompatible) return false;
+    var curVer = u.current_version ? ("v" + u.current_version) : "旧版本";
+    var targetVer = u.target_version || u.recommended_version || "";
+    openApiConflictModal({
+      title: "后端 API 版本冲突",
+      message: "「" + (featureName || "该功能") + "」需要搭配较新版本的翻唱后端 API（推荐 v" + targetVer
+        + "），当前检测到后端为 " + curVer + "。升级将自动保留全部模型、配置与常唱曲库。",
+      apiUpdate: u,
+      canOneclick: !!u.can_oneclick_update,
+      manualCmd: u.manual_cmd || ""
+    });
+    return true;
+  }
+
+  function checkApiUpdateRemote(forceRefresh){
+    if(typeof maibot === "undefined") return Promise.resolve(null);
+    return withTimeout(rpcQuery("apiUpdateCheck", {refresh: !!forceRefresh}), 5000, null).then(function(u){
+      if(u && typeof u === "object" && !u.error) paintApiUpdate(u);
+      return u;
+    }).catch(function(){ return null; });
+  }
+
+  function paintApiUpdate(u){
+    var banner = $("#apiUpdateBanner");
+    if(!banner) return;
+    if(!u || typeof u !== "object"){
+      banner.classList.remove("on");
+      return;
+    }
+    var prevRunning = !!S.apiUpdateWasRunning;
+    S.apiUpdate = u;
+    S.apiUpdateWasRunning = !!u.updating;
+
+    // 刚从更新中收敛到结束态时给用户清晰反馈；失败/冲突时弹出引导弹窗不让报错一闪而过
+    if(prevRunning && !u.updating && u.last_result){
+      if(u.last_result.ok){
+        toast(u.last_result.message || "后端 API 更新完成", false, 4200);
+        S.apiUpdateDismissedVer = "";
+        refreshOnlineData();
+      }else{
+        var lr = u.last_result;
+        var code = lr.conflict_code || "";
+        var titleMap = {
+          busy: "检测到正在执行的任务（更新已暂停）",
+          git_dirty: "检测到本地代码未提交改动（更新已暂停）",
+          port_occupied: "端口被外部进程占用（更新已暂停）",
+          rolled_back: "新版启动校验未通过（已自动回滚旧版）",
+          version_mismatch: "更新包版本校验未通过"
+        };
+        openApiConflictModal({
+          title: titleMap[code] || "后端 API 更新遇到冲突",
+          message: lr.message || "后端更新未完成，请排查冲突后重试。",
+          apiUpdate: u,
+          canOneclick: !!u.can_oneclick_update && code !== "remote_only",
+          showRetry: true,
+          extraCmd: (!u.can_oneclick_update || code === "port_occupied") ? (u.manual_cmd || "") : ""
+        });
+      }
+    }
+
+    var targetVer = u.target_version || u.recommended_version || "";
+    var curVer = u.current_version || "";
+    var tagEl = $("#apiUpdateTag");
+    var msgEl = $("#apiUpdateMsg");
+    var runBtn = $("#btnApiUpdateRun");
+    var copyBtn = $("#btnApiUpdateCopy");
+    var dismissBtn = $("#btnApiUpdateDismiss");
+
+    if(u.updating){
+      banner.classList.add("on");
+      if(tagEl) tagEl.textContent = "更新中";
+      if(msgEl) msgEl.textContent = u.stage || "正在后台无损更新后端 API（保留模型、配置与常唱曲库）…";
+      if(runBtn){ runBtn.style.display = ""; runBtn.disabled = true; runBtn.textContent = "更新中…"; }
+      if(copyBtn) copyBtn.style.display = "none";
+      if(dismissBtn) dismissBtn.style.display = "none";
+      return;
+    }
+
+    if(!u.needs_update || (targetVer && S.apiUpdateDismissedVer === targetVer)){
+      banner.classList.remove("on");
+      return;
+    }
+
+    banner.classList.add("on");
+    if(tagEl) tagEl.textContent = "建议更新后端";
+    if(dismissBtn) dismissBtn.style.display = "";
+    if(u.can_oneclick_update){
+      if(msgEl){
+        msgEl.textContent = "检测到后端 API 为 v" + curVer + "，当前麦弦插件推荐搭配 v" + targetVer
+          + "（一键无损更新将保留模型、配置、虚拟环境与常唱曲库）。";
+      }
+      if(runBtn){ runBtn.style.display = ""; runBtn.disabled = false; runBtn.textContent = "一键更新至 v" + targetVer; }
+      if(copyBtn) copyBtn.style.display = "none";
+    }else{
+      var cmd = u.manual_cmd || "git pull --ff-only && bash install.sh --start-only";
+      if(msgEl){
+        msgEl.textContent = "检测到后端 API 为 v" + curVer + "，推荐升级至 v" + targetVer
+          + "；请在后端所在设备执行：" + cmd;
+      }
+      if(runBtn) runBtn.style.display = "none";
+      if(copyBtn){ copyBtn.style.display = ""; copyBtn.disabled = false; }
+    }
+  }
+
+  function triggerApiUpdate(){
+    var u = S.apiUpdate || {};
+    if(u.updating) return;
+    closeModal("apiConflictModal");
+    var runBtn = $("#btnApiUpdateRun");
+    if(runBtn){ runBtn.disabled = true; runBtn.textContent = "提交中…"; }
+    return rpcAction("apiUpdateRun", {target_tag: u.target_tag || ""}).then(function(r){
+      if(r && r.ok){
+        toast(r.message || "已开始后台无损更新后端 API…", false, 3500);
+        paintApiUpdate(Object.assign({}, u, {updating: true, stage: r.message || "正在更新后端 API…"}));
+        paintHealth({ok:false, starting:true, updating:true, message:r.message || "正在更新后端 API…"});
+      }else{
+        if(runBtn){ runBtn.disabled = false; runBtn.textContent = "一键更新至 v" + (u.target_version || ""); }
+        var code = (r && r.conflict_code) || "";
+        openApiConflictModal({
+          title: code === "busy" ? "当前有活跃任务（无法立即更新）" : "无法立即更新后端 API",
+          message: (r && r.message) || "无法启动更新，请检查后端状态后重试。",
+          apiUpdate: u,
+          canOneclick: !!u.can_oneclick_update && code !== "remote_only",
+          showRetry: true,
+          manualCmd: (r && r.manual_cmd) || u.manual_cmd || ""
+        });
+      }
+    }).catch(function(e){
+      if(runBtn){ runBtn.disabled = false; runBtn.textContent = "一键更新至 v" + (u.target_version || ""); }
+      openApiConflictModal({
+        title: "触发后端更新失败",
+        message: "触发更新时出现异常：" + (e.message || e),
+        apiUpdate: u,
+        canOneclick: !!u.can_oneclick_update,
+        showRetry: true
+      });
+    });
+  }
+
   // ---- Health Polling ----
   function paintHealth(h){
-    var cls = "pill " + (h.ok ? "ok" : (h.starting ? "starting" : "bad"));
+    var cls = "pill " + (h.ok ? "ok" : ((h.starting || h.updating) ? "starting" : "bad"));
     $("#health").className = cls;
     $("#healthText").textContent = h.message || (h.ok ? "服务在线" : "离线");
     if(h.ok && !S.wasOnline){
@@ -1682,11 +2265,12 @@
       S.wasOnline = false;
     }
     if(typeof maibot === "undefined"){ healthPoll(); return; }
-    var ms = h.ok ? 30000 : (h.starting ? 2200 : 6000);
+    var ms = (h.updating || S.apiUpdateWasRunning) ? 1800 : (h.ok ? 30000 : (h.starting ? 2200 : 6000));
     healthPoll(ms, async function tick(current){
       var st;
       try{ st = await readState(); }catch(e){}
       if(!current()) return;
+      if(st && st.api_update) paintApiUpdate(st.api_update);
       if(st && st.health) paintHealth(st.health);
       else healthPoll(ms, tick);
     });
@@ -1712,6 +2296,8 @@
       return loadSystem(false);
     }).then(function(){
       return loadRecentJobs();
+    }).then(function(){
+      return checkApiUpdateRemote(false);
     });
   }
 
@@ -1786,6 +2372,7 @@
   $("#btnClearSource").addEventListener("click", discardSource);
 
   // ---- Playground: Search & Candidate Picker ----
+  var sourceSearchSeq = 0;
   function clearPick(){
     S.selectedTrack = null;
     $("#pickedBanner").style.display = "none";
@@ -1803,9 +2390,19 @@
     if(el) el.classList.add("active");
     if(!($("#song").value || "").trim()) $("#song").value = track.title;
   }
+  function invalidateSourceSearch(){
+    ++sourceSearchSeq;
+    clearPick();
+    $("#searchResults").style.display = "none";
+    $("#btnSearch").disabled = false;
+    $("#btnSearch").textContent = "搜音源";
+  }
   function doSearch(){
     var kw = ($("#song").value || "").trim();
     if(!kw){ toast("先输入歌名或关键词", true); $("#song").focus(); return; }
+    // 新搜索代表重新确认具体版本；同名时也不能沿用上次选中的旧候选。
+    clearPick();
+    var seq = ++sourceSearchSeq;
     var btn = $("#btnSearch");
     var box = $("#searchResults");
     btn.disabled = true; btn.textContent = "搜索中…";
@@ -1813,6 +2410,7 @@
     box.innerHTML = '<div class="empty">正在并发检索多平台音源…</div>';
     rpcQuery("search", {keyword: kw, limit: 8, source_hint: $("#sourceHint").value || "auto"})
       .then(function(r){
+        if(seq !== sourceSearchSeq) return;
         var tracks = (r && r.tracks) || [];
         if(!tracks.length){
           box.innerHTML = '<div class="empty">' + esc((r && r.error) || "没找到匹配歌曲，可切换「B站」音源重试") + '</div>';
@@ -1821,19 +2419,34 @@
         box.innerHTML = "";
         tracks.forEach(function(t){
           var row = document.createElement("div");
-          row.className = "search-item";
+          var unplayable = t.playable === false;
+          row.className = "search-item" + (unplayable ? " unplayable" : "");
           var dur = t.duration ? (" · " + fmtSec(t.duration)) : "";
+          var statusTag = unplayable
+            ? ('<span class="unavail-tag">' + esc(t.playable_hint || "需授权") + '</span>')
+            : (t.playable_hint ? ('<span class="avail-tag">' + esc(t.playable_hint) + '</span>') : "");
           row.innerHTML = '<span class="src-badge '+esc(t.origin||"")+'">'+esc(t.origin_label||t.origin||"音源")+'</span>'
             + '<div class="info"><div class="stitle">'+esc(t.title)+'</div>'
-            + '<div class="ssub">'+esc((t.artist||"未知歌手") + (t.album ? " · " + t.album : "") + dur)+'</div></div>';
-          row.addEventListener("click", function(){ selectTrack(t, row); });
+            + '<div class="ssub">'+esc((t.artist||"未知歌手") + (t.album ? " · " + t.album : "") + dur)+'</div></div>'
+            + statusTag;
+          row.addEventListener("click", function(){
+            selectTrack(t, row);
+            if(unplayable){
+              toast("该版本" + (t.playable_hint || "可能无法直取") + "，建议优先选择列表顶部的可用音源");
+            }
+          });
           box.appendChild(row);
         });
       })
       .catch(function(e){
+        if(seq !== sourceSearchSeq) return;
         box.innerHTML = '<div class="empty">搜索失败：' + esc(e.message || e) + '</div>';
       })
-      .finally(function(){ btn.disabled = false; btn.textContent = "搜音源"; });
+      .finally(function(){
+        if(seq !== sourceSearchSeq) return;
+        btn.disabled = false;
+        btn.textContent = "搜音源";
+      });
   }
 
   // ---- Playground: Render / Poll / Cancel / Audio ----
@@ -1864,7 +2477,8 @@
       btn.textContent = "取消当前任务";
     }else{
       btn.className = "btn primary block";
-      btn.textContent = S.previewSeconds > 0 ? "开始极速试听（60秒）" : "开始生成完整翻唱";
+      btn.textContent = S.shortPhrase ? "开始短句调音" :
+        (S.previewSeconds > 0 ? "开始极速试听（60秒）" : "开始生成完整翻唱");
     }
     btn.disabled = false;
   }
@@ -1900,12 +2514,15 @@
         if(meta && (meta.origin_label || meta.origin)) infoBits.push(meta.origin_label || meta.origin);
         if(meta && meta.cache_hit) infoBits.push("缓存命中");
         else if(meta && meta.cost_seconds) infoBits.push("耗时 " + meta.cost_seconds + "s");
-        if(meta && meta.requested_pitch === 0 && meta.pitch) infoBits.push("智能变调 " + (meta.pitch > 0 ? "+" : "") + meta.pitch);
+        if(meta && !meta.requested_pitch_mode && meta.requested_pitch === 0 && meta.pitch) infoBits.push("智能变调 " + (meta.pitch > 0 ? "+" : "") + meta.pitch);
         infoBits.push((r.size_kb || 0) + " KB");
         $("#playStatus").textContent = infoBits.join(" · ");
         $("#monBadge").textContent = (meta && meta.preview_seconds) ? (meta.preview_seconds + "s 试听") : "READY";
 
-        a.onplay = function(){ $("#bars").className = "bars play"; };
+        a.onplay = function(){
+          $("#comparisonAudio").pause();
+          $("#bars").className = "bars play";
+        };
         a.onpause = function(){ $("#bars").className = "bars"; };
         a.onended = function(){ $("#bars").className = "bars"; };
         a.play().catch(function(){ $("#bars").className = "bars"; });
@@ -1920,6 +2537,7 @@
     var jobId = job.id;
     var meta = job.meta || {};
     S.currentPlayJobId = jobId;
+    var completed = setComparisonJob(jobId, meta);
     hideMonitorProgress();
     $("#playTitle").textContent = meta.title || job.song || "翻唱作品";
     $("#monBadge").textContent = "LOADING";
@@ -1933,6 +2551,7 @@
 
     // 读取分段信息（整曲支持自由切换第 1/2/3 段播放）
     withTimeout(rpcQuery("voiceInfo", {job_id: jobId, seconds: 60}), 5000, null).then(function(vi){
+      if(comparisonJob !== completed) return;
       var parts = (vi && vi.parts) ? Number(vi.parts) : 1;
       if(parts > 1){
         var pb = $("#partBar");
@@ -1945,6 +2564,7 @@
             b.className = "part-btn" + (idx === 0 ? " on" : "");
             b.textContent = "第 " + (idx + 1) + " 段";
             b.addEventListener("click", function(){
+              if(comparisonJob !== completed) return;
               $$("#partBar .part-btn").forEach(function(x){ x.classList.remove("on"); });
               b.classList.add("on");
               loadAudioPart(jobId, idx, meta);
@@ -2031,10 +2651,27 @@
     if(localSource && !localSource.id){ toast("请等待音源上传完成，或取消上传", true); return; }
     var song = localSource ? localSource.name : ($("#song").value || "").trim();
     if(!song && !S.selectedTrack){
-      toast("先输入歌名或选择一个搜索结果", true);
+      toast("请输入歌名、选择搜索结果或上传音源", true);
       $("#song").focus();
       return;
     }
+    var reqPayload = {
+      song: song || (S.selectedTrack ? S.selectedTrack.title : ""),
+      voice: Object.assign({}, S.draft),
+      preview_seconds: S.previewSeconds,
+      source_hint: $("#sourceHint").value || "auto"
+    };
+    if(S.selectedTrack) reqPayload.selected_track = S.selectedTrack;
+    if(localSource && localSource.id) reqPayload.upload_id = localSource.id;
+    try{
+      applyTuning(reqPayload);
+    }catch(e){
+      toast(e.message, true);
+      return;
+    }
+
+    if(comparisonJob) setComparisonJob(null);
+    ++S.audioSeq;
     var btn = $("#btnRender");
     btn.disabled = true; btn.textContent = "提交中…";
     $("#playTitle").textContent = (S.selectedTrack && S.selectedTrack.title) || song;
@@ -2044,15 +2681,6 @@
     var a = $("#player");
     a.pause(); a.style.display = "none"; a.removeAttribute("src");
     setMonitorProgress("downloading", 0.05, "提交任务…");
-
-    var reqPayload = {
-      song: song || (S.selectedTrack ? S.selectedTrack.title : ""),
-      voice: S.draft,
-      preview_seconds: S.previewSeconds,
-      source_hint: $("#sourceHint").value || "auto"
-    };
-    if(S.selectedTrack) reqPayload.selected_track = S.selectedTrack;
-    if(localSource && localSource.id) reqPayload.upload_id = localSource.id;
 
     rpcAction("preview", {payload: JSON.stringify(reqPayload)})
       .then(function(r){
@@ -2070,6 +2698,350 @@
         $("#playStatus").textContent = "提交失败：" + (e.message || e);
         setRenderButtonBusy(false);
       });
+  }
+
+  // ---- MaiChord tuning and comparison ----
+  function readPhraseWindow(startInput, secondsInput){
+    var start = Number(startInput.value);
+    var seconds = Number(secondsInput.value);
+    if(startInput.value === "" || !Number.isFinite(start) || start < 0 || start > 3600){
+      startInput.focus();
+      throw new Error("起点须为 0–3600 秒");
+    }
+    if(!Number.isInteger(seconds) || seconds < 5 || seconds > 15){
+      secondsInput.focus();
+      throw new Error("时长须为 5–15 秒的整数");
+    }
+    return {start_ms: Math.round(start * 1000), seconds: seconds};
+  }
+
+  function pitchModeFor(autoPitch, pitch){
+    if(pitch !== 0) return "manual";
+    return autoPitch ? "auto" : "original";
+  }
+
+  function applyTuning(payload){
+    if(S.shortPhrase){
+      $("#tuningWorkbench").open = true;
+      var phrase = readPhraseWindow($("#tuningStart"), $("#tuningSeconds"));
+      payload.tuning_start = phrase.start_ms / 1000;
+      payload.preview_seconds = phrase.seconds;
+    }
+    var voice = payload.voice;
+    var selectors = {octave_repair:"#tuningOctaveRepair", mix_profile:"#tuningMixProfile"};
+    Object.keys(selectors).forEach(function(key){
+      var value = $(selectors[key]).value;
+      delete voice[key];
+      if(value) voice[key] = value;
+    });
+    var pitch = Number(voice.pitch === undefined ? 0 : voice.pitch);
+    var limits = (S.limits && S.limits.pitch) || [-12, 12];
+    if(!Number.isInteger(pitch) || pitch < limits[0] || pitch > limits[1]){
+      throw new Error("手动变调须为 " + limits[0] + " 到 " + limits[1] + " 之间的整数半音");
+    }
+    voice.pitch_mode = pitchModeFor(voice.auto_pitch !== false, pitch);
+    voice.auto_pitch = voice.pitch_mode === "auto";
+    voice.pitch = pitch;
+  }
+
+  var comparisonJob = null;
+  var comparisonQueue = Promise.resolve();
+  // The backend prepares only one comparison request at a time, including audio chunks.
+  function comparisonQuery(name, args, current){
+    var result = comparisonQueue.then(function(){
+      if(current()) return rpcQuery(name, args);
+    });
+    comparisonQueue = result.catch(function(){});
+    return result;
+  }
+  var COMPARISON_TRACKS = {
+    input:"输入音频", separated:"分离人声", dry:"转换干声", mix:"混音", qq:"QQ", qq_soft:"QQ 柔和"
+  };
+
+  function readoutText(value){
+    if(value == null) return "";
+    if(typeof value === "object" && !Object.keys(value).length) return "";
+    var text = typeof value === "string" ? value : JSON.stringify(value);
+    if(!text) return "";
+    return text.length > 800 ? text.slice(0, 800) + "…" : text;
+  }
+
+  function readoutLabel(labels, key){
+    return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : key;
+  }
+
+  function readoutFields(value, labels){
+    if(!value || typeof value !== "object" || Array.isArray(value)) return readoutText(value);
+    return Object.keys(value).slice(0, 12).map(function(key){
+      var text = readoutText(value[key]);
+      return text ? readoutLabel(labels, key) + " " + text : "";
+    }).filter(Boolean).join(" · ");
+  }
+
+  function describePitchDiagnostics(diagnostics){
+    if(!diagnostics || typeof diagnostics !== "object" || Array.isArray(diagnostics)) return readoutText(diagnostics);
+    var {
+      f0_summary: f0,
+      model_f0_profile_source: profile,
+      octave_repair: repair,
+      pitch_mode: diagPitchMode,
+      pitch_mode_source: diagModeSource,
+      effective_pitch: diagEffPitch,
+      detected_f0_hz: diagMedHz,
+      detected_f0_p95_hz: diagP95Hz,
+      ...extra
+    } = diagnostics;
+    var lines = [];
+    var modeMap = {auto:"自动选调", original:"保持原调", manual:"手动变调"};
+    var sourceMap = {explicit:"显式指定", legacy:"兼容旧式"};
+    var repairModeMap = {legacy:"传统护栏", off:"已关闭", conservative:"保守诊断"};
+    var repairStatusMap = {
+      legacy:"传统折回", bypassed:"已旁通", diagnostic_only:"仅诊断不改写",
+      applied:"已应用", pitch_guidance_disabled:"无基频引导", unsupported_predictor:"预测器不支持"
+    };
+    var summaryBits = [];
+    if(diagPitchMode) summaryBits.push("选调：" + readoutLabel(modeMap, diagPitchMode));
+    if(diagModeSource) summaryBits.push("来源：" + readoutLabel(sourceMap, diagModeSource));
+    if(diagEffPitch != null) summaryBits.push("生效半音：" + readoutText(diagEffPitch));
+    if(diagMedHz) summaryBits.push("原唱中位 " + readoutText(diagMedHz) + " Hz");
+    if(diagP95Hz) summaryBits.push("原唱 P95 " + readoutText(diagP95Hz) + " Hz");
+    if(summaryBits.length) lines.push("选调决策：" + summaryBits.join(" · "));
+
+    if(f0){
+      var inference = f0.inference;
+      var f0Text = readoutFields(inference, {
+        frames:"总帧数", voiced_frames:"有声帧数",
+        p10_hz:"P10 (Hz)", median_hz:"中位频率 (Hz)", p95_hz:"P95 (Hz)", p99_hz:"P99 (Hz)"
+      }) || readoutText(f0);
+      if(f0Text) lines.push("F0 推理：" + f0Text);
+    }
+    if(profile){
+      var sources = {
+        checkpoint_calibration:"模型校准档", legacy_sidecar:"旧版侧车档", legacy_training_f0:"训练 F0 扫描",
+        default_female:"默认女声音域", default_male:"默认男声音域", not_used:"未使用"
+      };
+      lines.push("音域档案：" + readoutText(readoutLabel(sources, profile)));
+    }
+    if(repair){
+      var mode = readoutLabel(repairModeMap, readoutText(repair.mode));
+      var inf = repair.inference && typeof repair.inference === "object"
+        ? Object.assign({}, repair.inference, repair.inference.status ? {status: readoutLabel(repairStatusMap, repair.inference.status)} : {})
+        : repair.inference;
+      var repairText = readoutFields(inf, {
+        status:"状态", changed_frames:"修复帧数", folded_frames:"折回帧数",
+        passes:"执行遍数", continuity_candidates:"连续性候选",
+        audio_supported_candidates:"谐波证实候选", audio_supported_frames:"证实帧数"
+      });
+      lines.push("八度修复：" + ([mode, repairText].filter(Boolean).join(" · ") || readoutText(repair)));
+    }
+    var other = readoutText(extra);
+    if(other) lines.push("扩展诊断：" + other);
+    return lines.join("\n");
+  }
+
+  function setComparisonJob(jobId, meta){
+    clearComparisonWindow();
+    comparisonJob = jobId ? {id: jobId, view: null} : null;
+    var panel = $("#comparisonPanel");
+    panel.hidden = !comparisonJob;
+    panel.open = false;
+    var summary = $("#jobTuningSummary");
+    var details = $("#jobTuningDetails");
+    var readout = $("#jobTuningMeta");
+    if(summary){ summary.hidden = true; summary.innerHTML = ""; }
+    if(details){ details.hidden = true; details.open = false; }
+    readout.hidden = true;
+    readout.textContent = "";
+    if(!comparisonJob) return null;
+
+    $("#comparisonStart").value = "0";
+    $("#comparisonSeconds").value = "10";
+    $("#comparisonSource").textContent = "音源：" + (readoutText(meta.origin_label || meta.origin) || "所选任务")
+      + "。起点按当前作品计时。对比片段做响度匹配，处理可能引入偏移。QQ 为模拟效果。";
+    var pitchMode = {auto:"自动选调", original:"原调", manual:"手动变调"};
+    var cacheStage = {final:"成品命中", dry:"干声复用", miss:"全新生成"};
+    var mixLabel = {classic:"经典混音", soft:"柔和混音"};
+    var pills = [];
+    if(meta.pitch != null){
+      var pv = Number(meta.pitch);
+      pills.push({text: pv === 0 ? "人声原调" : ("人声 " + (pv > 0 ? "+" : "") + pv + " 半音"), cls: ""});
+    }
+    if(meta.inst_pitch != null && Number(meta.inst_pitch) !== 0){
+      var iv = Number(meta.inst_pitch);
+      pills.push({text: "伴奏 " + (iv > 0 ? "+" : "") + iv + " 半音", cls: ""});
+    }
+    if(meta.requested_pitch_mode) pills.push({text: readoutLabel(pitchMode, meta.requested_pitch_mode), cls: ""});
+    if(meta.mix_profile) pills.push({text: readoutLabel(mixLabel, meta.mix_profile), cls: "accent"});
+    if(meta.cache_stage){
+      var cText = "缓存 " + readoutLabel(cacheStage, meta.cache_stage);
+      pills.push({text: cText, cls: meta.cache_stage === "miss" ? "" : "ok"});
+    }
+    if(meta.compute_profile){
+      pills.push({text: "算力 " + (COMPUTE_LABEL_MAP[meta.compute_profile] || meta.compute_profile), cls: ""});
+    }
+    if(summary && pills.length){
+      pills.forEach(function(item){
+        var el = document.createElement("span");
+        el.className = "diag-pill" + (item.cls ? (" " + item.cls) : "");
+        el.textContent = item.text;
+        summary.appendChild(el);
+      });
+      summary.hidden = false;
+    }
+
+    var info = [];
+    if(meta.pitch != null) info.push("人声 " + readoutText(meta.pitch) + " 半音");
+    if(meta.inst_pitch != null) info.push("伴奏 " + readoutText(meta.inst_pitch) + " 半音");
+    if(meta.requested_pitch_mode) info.push("请求模式 " + readoutText(readoutLabel(pitchMode, meta.requested_pitch_mode)));
+    if(meta.cache_stage) info.push("缓存 " + readoutText(readoutLabel(cacheStage, meta.cache_stage)));
+    if(meta.rvc_backend) info.push("推理引擎 " + readoutText(meta.rvc_backend));
+    var timings = meta.stage_timings && typeof meta.stage_timings === "object"
+      ? readoutFields(meta.stage_timings, {
+          source_s:"音源(s)", normalize_s:"转码(s)", separate_s:"分离(s)",
+          rvc_s:"换声(s)", mix_s:"混音(s)", finalize_s:"收尾(s)"
+        })
+      : "";
+    var diagnostics = describePitchDiagnostics(meta.pitch_diagnostics);
+    var detailLines = [info.join(" · "), diagnostics, timings ? ("阶段耗时：" + timings) : ""].filter(Boolean);
+    readout.textContent = detailLines.join("\n");
+    readout.hidden = !readout.textContent;
+    if(details) details.hidden = !readout.textContent;
+    return comparisonJob;
+  }
+
+  function clearComparisonWindow(){
+    var view = comparisonJob && comparisonJob.view;
+    if(comparisonJob) comparisonJob.view = null;
+    var player = $("#comparisonAudio");
+    if(view && view.url){
+      player.onloadedmetadata = null;
+      player.onerror = null;
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      URL.revokeObjectURL(view.url);
+    }
+    player.hidden = true;
+    $("#comparisonTracks").innerHTML = "";
+    $("#comparisonMetrics").hidden = true;
+    $("#comparisonMetrics").open = false;
+    $("#comparisonMetricsText").textContent = "";
+    $("#comparisonStatus").textContent = "选择起点和时长后载入对比。";
+  }
+
+  async function loadComparison(){
+    if(!comparisonJob) return;
+    clearComparisonWindow();
+    var job = comparisonJob;
+    var status = $("#comparisonStatus");
+    var args;
+    try{
+      args = readPhraseWindow($("#comparisonStart"), $("#comparisonSeconds"));
+    }catch(e){
+      status.textContent = e.message;
+      return;
+    }
+    args.job_id = job.id;
+    var view = {args: args, request: 0, url: null, pendingPlayback: null};
+    job.view = view;
+    status.textContent = "正在载入对比…";
+    try{
+      var r = await comparisonQuery("comparison", args, function(){ return job.view === view; });
+      if(job.view !== view) return;
+      if(!r || !r.ok) throw new Error((r && r.error) || "服务未返回对比信息");
+      var {start, seconds, tracks, metrics: overall} = r;
+      var metrics = [];
+      var metricLabels = {lufs_i:"综合响度 (LUFS-I)", true_peak_dbtp:"真峰值 (dBTP)", gain_db:"对比增益 (dB)"};
+      var overallLabels = {mix:"整段成品", mix_mono:"整段成品（单声道）", qq:"QQ 编码片段", qq_soft:"QQ 柔和编码片段"};
+      if(overall && typeof overall === "object"){
+        Object.keys(overall).forEach(function(key){
+          var summary = readoutFields(overall[key], metricLabels);
+          if(summary) metrics.push(readoutLabel(overallLabels, key) + " · " + summary);
+        });
+      }
+      var available = Object.keys(COMPARISON_TRACKS).filter(function(track){
+        var entry = tracks && tracks[track];
+        return entry && typeof entry === "object" && !Array.isArray(entry)
+          && entry.available !== false && entry.state !== "unavailable";
+      });
+      available.forEach(function(track){
+        var label = COMPARISON_TRACKS[track];
+        var {available, state, ...values} = tracks[track];
+        var details = readoutFields(values, metricLabels);
+        if(details) metrics.push(label + "对比片段 · " + details);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn ghost sm";
+        btn.textContent = label;
+        btn.setAttribute("aria-pressed", "false");
+        btn.addEventListener("click", function(){ loadComparisonTrack(job, view, track, btn); });
+        $("#comparisonTracks").appendChild(btn);
+      });
+      $("#comparisonMetrics").hidden = !metrics.length;
+      $("#comparisonMetricsText").textContent = metrics.join("\n");
+      view.description = "起点 " + (start ?? args.start_ms / 1000) + " 秒 · 时长 " + (seconds ?? args.seconds) + " 秒";
+      status.textContent = view.description + (available.length ? " · 选择轨道试听" : " · 暂无可用轨道");
+    }catch(e){
+      if(job.view === view) status.textContent = "对比载入失败：" + (e.message || e);
+    }
+  }
+
+  async function loadComparisonTrack(job, view, track, button){
+    if(job.view !== view) return;
+    var request = ++view.request;
+    function current(){ return job.view === view && view.request === request; }
+    var status = $("#comparisonStatus");
+    var label = COMPARISON_TRACKS[track];
+    status.textContent = "正在缓冲「" + label + "」…";
+    try{
+      var pieces = [], contentType;
+      for(var chunk = 0, total = 1; chunk < total; chunk++){
+        var args = Object.assign({}, view.args, {track:track, chunk:chunk});
+        var r = await comparisonQuery("comparisonAudio", args, current);
+        if(!current()) return;
+        if(!r || r.ok === false || !r.audio || r.chunk !== chunk || !Number.isSafeInteger(r.chunks) || r.chunks <= chunk || (chunk && r.chunks !== total)){
+          throw new Error((r && r.error) || "音频分片响应无效");
+        }
+        total = r.chunks;
+        contentType = r.content_type || contentType;
+        pieces.push(Uint8Array.from(atob(r.audio), function(c){ return c.charCodeAt(0); }));
+      }
+      var player = $("#comparisonAudio");
+      // If the previous track is still loading metadata, keep the last known position and play state.
+      var playback = view.pendingPlayback || {
+        time: view.url ? player.currentTime : 0,
+        playing: !view.url || !player.paused
+      };
+      var previousUrl = view.url;
+      var url = URL.createObjectURL(new Blob(pieces, {type: contentType || "audio/mpeg"}));
+      view.url = url;
+      view.pendingPlayback = playback;
+      player.pause();
+      player.onloadedmetadata = function(){
+        if(job.view !== view || view.url !== url || player.readyState < 1) return;
+        player.onloadedmetadata = null;
+        view.pendingPlayback = null;
+        if(Number.isFinite(playback.time) && playback.time > 0){
+          var end = Number.isFinite(player.duration) ? Math.max(0, player.duration - 0.01) : playback.time;
+          player.currentTime = Math.min(playback.time, end);
+        }
+        if(playback.playing) player.play().catch(function(){});
+      };
+      player.onerror = function(){
+        if(current() && view.url === url) status.textContent = "无法播放「" + label + "」";
+      };
+      player.src = url;
+      player.hidden = false;
+      if(previousUrl) URL.revokeObjectURL(previousUrl);
+      Array.from($("#comparisonTracks").children).forEach(function(btn){
+        btn.classList.toggle("primary", btn === button);
+        btn.classList.toggle("ghost", btn !== button);
+        btn.setAttribute("aria-pressed", btn === button ? "true" : "false");
+      });
+      status.textContent = view.description + " · " + label;
+    }catch(e){
+      if(current()) status.textContent = "「" + label + "」载入失败：" + (e.message || e);
+    }
   }
 
   // ---- Recent Jobs ----
@@ -2102,6 +3074,43 @@
         item.innerHTML = '<div class="play-ic"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg></div>'
           + '<div class="meta"><div class="rt">'+esc(title)+'</div>'
           + '<div class="rs"><span>'+esc(sub.join(" · ") || "已完成")+'</span></div></div>';
+        if(j.can_pin || j.pinned){
+          var pinBtn = document.createElement("button");
+          pinBtn.type = "button";
+          pinBtn.className = "pin-btn" + (j.pinned ? " pinned" : "");
+          pinBtn.textContent = j.pinned ? "★ 常驻" : "☆ 常驻";
+          pinBtn.title = j.pinned
+            ? "已锁定纯净分离缓存（自动/强制清缓存时保留），点击取消"
+            : "锁定纯净分离缓存免受清理（同音源再唱免重复 GPU 分离；仍需原音源可访问）";
+          pinBtn.addEventListener("click", function(ev){
+            ev.stopPropagation();
+            pinBtn.disabled = true;
+            var wantPin = !pinBtn.classList.contains("pinned");
+            var req = wantPin
+              ? rpcAction("libraryPin", {job_id: j.id})
+              : rpcAction("libraryUnpin", {target: (meta.separation_cache_key || meta.separation_cache_id || j.id)});
+            req.then(function(res){
+              if(res && res.ok){
+                pinBtn.classList.toggle("pinned", wantPin);
+                pinBtn.textContent = wantPin ? "★ 常驻" : "☆ 常驻";
+                toast(wantPin ? ("已将《" + title + "》固定到常唱曲库，清缓存自动保留") : ("已取消《" + title + "》的常唱曲库锁定"));
+                return withTimeout(rpcQuery("cacheStats"), 3000, null).then(function(cs){ if(cs) paintCacheStats(cs); });
+              }
+              var pinErr = (res && res.error) || "未知错误";
+              if(!maybePromptApiUpgradeConflict(pinErr, "常唱曲库")){
+                toast((wantPin ? "固定失败：" : "取消失败：") + pinErr, true);
+              }
+            }).catch(function(e){
+              var eMsg = e.message || e;
+              if(!maybePromptApiUpgradeConflict(eMsg, "常唱曲库")){
+                toast("操作失败：" + eMsg, true);
+              }
+            }).finally(function(){
+              pinBtn.disabled = false;
+            });
+          });
+          item.appendChild(pinBtn);
+        }
         item.addEventListener("click", function(){ loadCompletedJob(j); });
         box.appendChild(item);
       });
@@ -2226,7 +3235,7 @@
           platform: s.platform || "",
           deliver_mode: chosenMode
         }).then(function(){
-          toast("已推送到「" + s.name + "」");
+          toast("已开始推送到「" + s.name + "」，请以会话收件为准");
         }).catch(function(e){
           toast("推送失败：" + (e.message || e), true);
         });
@@ -2257,13 +3266,21 @@
     var target = customVoice || S.live;
     return rpcAction("save", {payload: JSON.stringify(target)})
       .then(function(r){
-        if(r && r.voice) S.live = r.voice;
+        if(!r || r.ok === false){
+          throw new Error((r && r.error) || "保存请求被拒绝");
+        }
+        if(r.voice) S.live = r.voice;
+        else S.live = JSON.parse(JSON.stringify(target));
         S.savedSnap = canonicalVoice(S.live);
         paintRoute();
         loadPresets();
         toast(msgOverride || "音色路由已保存，群聊点歌立即生效");
+        return true;
       })
-      .catch(function(e){ toast("保存失败：" + (e.message || e), true); });
+      .catch(function(e){
+        toast("保存失败：" + (e.message || e), true);
+        return false;
+      });
   }
 
   // ---- Studio (干声工坊) ----
@@ -2417,6 +3434,7 @@
       paintPlay();
       setRenderButtonBusy(false);
       studioInitialized = true;
+      if(st.api_update) paintApiUpdate(st.api_update);
       if(!st.health.ok && !st.health.starting) return recheckService();
       paintHealth(st.health);
     }).then(function(){
@@ -2444,10 +3462,24 @@
   });
 
   $("#btnPresetSave").addEventListener("click", function(){
+    presetSaveSource = "live";
     $("#presetName").value = "";
     openModal("nameModal");
     setTimeout(function(){ $("#presetName").focus(); }, 30);
   });
+  var btnPlayPresetLoad = $("#btnPlayPresetLoad");
+  if(btnPlayPresetLoad) btnPlayPresetLoad.addEventListener("click", doPlayPresetLoad);
+  var btnPlayPresetExit = $("#btnPlayPresetExit");
+  if(btnPlayPresetExit) btnPlayPresetExit.addEventListener("click", doPlayPresetExit);
+  var btnPlayPresetSave = $("#btnPlayPresetSave");
+  if(btnPlayPresetSave){
+    btnPlayPresetSave.addEventListener("click", function(){
+      presetSaveSource = "draft";
+      $("#presetName").value = "";
+      openModal("nameModal");
+      setTimeout(function(){ $("#presetName").focus(); }, 30);
+    });
+  }
   $("#btnNameOk").addEventListener("click", doPresetSave);
   $("#presetName").addEventListener("keydown", function(e){ if(e.key === "Enter") doPresetSave(); });
   $("#btnPresetRetry").addEventListener("click", function(){ loadPresets(); });
@@ -2479,6 +3511,46 @@
     });
   });
 
+  var btnApiUpdateRun = $("#btnApiUpdateRun");
+  if(btnApiUpdateRun) btnApiUpdateRun.addEventListener("click", triggerApiUpdate);
+  var btnApiUpdateCopy = $("#btnApiUpdateCopy");
+  if(btnApiUpdateCopy){
+    btnApiUpdateCopy.addEventListener("click", function(){
+      var cmd = (S.apiUpdate && S.apiUpdate.manual_cmd) || "bash install.sh --update";
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(cmd).then(function(){
+          toast("已复制升级命令：" + cmd);
+        }).catch(function(){ toast("升级命令：" + cmd, false, 4000); });
+      }else{
+        toast("升级命令：" + cmd, false, 4000);
+      }
+    });
+  }
+  var btnApiUpdateDismiss = $("#btnApiUpdateDismiss");
+  if(btnApiUpdateDismiss){
+    btnApiUpdateDismiss.addEventListener("click", function(){
+      S.apiUpdateDismissedVer = (S.apiUpdate && (S.apiUpdate.target_version || S.apiUpdate.recommended_version)) || "1";
+      var banner = $("#apiUpdateBanner");
+      if(banner) banner.classList.remove("on");
+    });
+  }
+  var btnConflictUpdate = $("#btnConflictUpdate");
+  if(btnConflictUpdate) btnConflictUpdate.addEventListener("click", triggerApiUpdate);
+  var btnConflictCopy = $("#btnConflictCopy");
+  if(btnConflictCopy){
+    btnConflictCopy.addEventListener("click", function(){
+      var txt = btnConflictCopy.getAttribute("data-copy-text") || (S.apiUpdate && S.apiUpdate.manual_cmd) || "";
+      if(!txt) return;
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(txt).then(function(){
+          toast("已复制升级指引");
+        }).catch(function(){ toast("升级指引：" + txt, false, 4500); });
+      }else{
+        toast("升级指引：" + txt, false, 4500);
+      }
+    });
+  }
+
   $("#btnRefreshSys").addEventListener("click", function(){ loadSystem(true); });
   $("#btnUnload").addEventListener("click", function(){
     var btn = this; btn.disabled = true;
@@ -2488,6 +3560,30 @@
     }).catch(function(e){
       toast("释放失败：" + (e.message || e), true);
       return loadSystem(true);
+    });
+  });
+  $$("#computeSeg button").forEach(function(btn){
+    btn.addEventListener("click", function(){
+      var prof = btn.getAttribute("data-profile") || "eco";
+      $$("#computeSeg button").forEach(function(x){ x.disabled = true; });
+      rpcAction("setCompute", {profile: prof}).then(function(r){
+        if(r && r.ok){
+          paintCompute(r);
+          toast("已切换至「" + (COMPUTE_LABEL_MAP[prof] || prof) + "」算力档位，立即生效");
+        }else{
+          var cErr = (r && r.error) || "";
+          if(!maybePromptApiUpgradeConflict(cErr, "显卡算力档位切换")){
+            toast("切换失败：" + cErr, true);
+          }
+          loadSystem(false);
+        }
+      }).catch(function(e){
+        var eMsg = e.message || e;
+        if(!maybePromptApiUpgradeConflict(eMsg, "显卡算力档位切换")){
+          toast("切换失败：" + eMsg, true);
+        }
+        loadSystem(false);
+      });
     });
   });
 
@@ -2531,7 +3627,11 @@
     armButton(this, "确认清空缓存", "清空缓存", function(btn){
       btn.disabled = true; btn.textContent = "清空中…";
       rpcAction("cacheClean", {force:true}).then(function(r){
-        if(r && r.ok){ toast("已清空缓存，释放 " + r.freed_mb + " MB"); return rpcQuery("cacheStats"); }
+        if(r && r.ok){
+          var keep = Number(r.pinned_preserved || 0) > 0 ? ("（已保留常唱曲库 " + r.pinned_preserved + " 首）") : "";
+          toast("已清空缓存，释放 " + r.freed_mb + " MB" + keep);
+          return rpcQuery("cacheStats");
+        }
         toast("清空失败：" + ((r && r.error) || ""), true);
         return null;
       }).then(function(cs){ if(cs) paintCacheStats(cs); loadRecentJobs(); })
@@ -2542,13 +3642,51 @@
 
   // Playground controls
   $("#btnReset").addEventListener("click", function(){
+    bumpDraftEpoch();
+    S.draftBeforePreset = null;
+    S.draftPresetName = "";
     S.draft = JSON.parse(JSON.stringify(S.live));
     paintPlay();
-    toast("已同步当前语音路由参数");
+    toast("已载入群聊点歌设置");
   });
   $("#btnApplyToRoute").addEventListener("click", function(){
-    S.live = JSON.parse(JSON.stringify(S.draft));
-    doSave(S.live, "已将试听参数应用到群聊路由并立即生效");
+    var snapEpoch = draftEpoch;
+    var next = JSON.parse(JSON.stringify(S.draft));
+    var octVal = $("#tuningOctaveRepair") ? $("#tuningOctaveRepair").value : "";
+    var mixVal = $("#tuningMixProfile") ? $("#tuningMixProfile").value : "";
+    if(octVal) next.octave_repair = octVal;
+    if(mixVal) next.mix_profile = mixVal;
+    var p = Number(next.pitch === undefined ? 0 : next.pitch);
+    next.pitch_mode = pitchModeFor(next.auto_pitch !== false, p);
+    next.auto_pitch = next.pitch_mode === "auto";
+    next.pitch = p;
+    doSave(next, "已同步音色、选调、八度与混音风格，群聊点歌立即生效").then(function(ok){
+      if(!ok || snapEpoch !== draftEpoch) return;
+      S.draftBeforePreset = null;
+      S.draftPresetName = "";
+      syncPlayPresetSelect();
+    });
+  });
+  ["routeOctaveRepair", "routeMixProfile"].forEach(function(id){
+    var el = $("#" + id);
+    if(!el) return;
+    el.addEventListener("change", function(){
+      var key = id === "routeOctaveRepair" ? "octave_repair" : "mix_profile";
+      if(el.value) S.live[key] = el.value;
+      else delete S.live[key];
+      updateDirtyBadge();
+    });
+  });
+  ["tuningOctaveRepair", "tuningMixProfile"].forEach(function(id){
+    var el = $("#" + id);
+    if(!el) return;
+    el.addEventListener("change", function(){
+      bumpDraftEpoch();
+      var key = id === "tuningOctaveRepair" ? "octave_repair" : "mix_profile";
+      if(el.value) S.draft[key] = el.value;
+      else delete S.draft[key];
+      syncPlayPresetSelect();
+    });
   });
   $("#btnSearch").addEventListener("click", doSearch);
   $("#btnClearPick").addEventListener("click", clearPick);
@@ -2563,22 +3701,25 @@
       doSearch();
     }
   });
-  // 改动歌名后自动解除旧的指定音源，避免“输入 A 却合成了之前选中的 B”
-  $("#song").addEventListener("input", function(){
-    if(!S.selectedTrack) return;
-    var v = ($("#song").value || "").trim();
-    if(v !== S.selectedTrack.title) clearPick();
-  });
+  $("#song").addEventListener("input", invalidateSourceSearch);
+  $("#sourceHint").addEventListener("change", invalidateSourceSearch);
   $$("#modeSeg button").forEach(function(b){
     b.addEventListener("click", function(){
       $$("#modeSeg button").forEach(function(x){ x.classList.remove("on"); });
       b.classList.add("on");
-      S.previewSeconds = parseInt(b.getAttribute("data-sec"), 10) || 0;
+      var mode = b.getAttribute("data-sec");
+      S.shortPhrase = mode === "short";
+      $("#tuningRange").hidden = !S.shortPhrase;
+      if(!S.shortPhrase) S.previewSeconds = Number(mode);
       if(!S.activeJobRunning) setRenderButtonBusy(false);
     });
   });
   $("#btnRender").addEventListener("click", doRenderOrCancel);
   $("#btnRefreshJobs").addEventListener("click", loadRecentJobs);
+  $("#btnLoadComparison").addEventListener("click", loadComparison);
+  $("#comparisonStart").addEventListener("input", clearComparisonWindow);
+  $("#comparisonSeconds").addEventListener("input", clearComparisonWindow);
+  $("#comparisonAudio").onplay = function(){ $("#player").pause(); };
 
   // Studio controls
   $("#btnRefreshStudio").addEventListener("click", function(){ loadStudioStatus(false); });

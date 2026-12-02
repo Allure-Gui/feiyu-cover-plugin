@@ -48,6 +48,36 @@ except ImportError:  # pragma: no cover
     httpx = None  # type: ignore[assignment]
 
 
+def _load_api_updater_module() -> Any:
+    """兼容包导入与文件路径加载，稳定引入同目录 api_updater.py（保持模块对象唯一）。"""
+    try:
+        from . import api_updater as _mod  # type: ignore[no-redef]
+        return _mod
+    except Exception:
+        pass
+    if "api_updater" in sys.modules:
+        return sys.modules["api_updater"]
+    try:
+        import api_updater as _mod  # type: ignore[no-redef]
+        return _mod
+    except Exception:
+        pass
+    import importlib.util
+
+    mod_path = Path(__file__).with_name("api_updater.py")
+    spec = importlib.util.spec_from_file_location("feiyu_cover_api_updater", mod_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载更新助手：{mod_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["feiyu_cover_api_updater"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+api_updater = _load_api_updater_module()
+RECOMMENDED_API_VERSION: str = str(getattr(api_updater, "RECOMMENDED_API_VERSION", "0.3.2"))
+
+
 class PluginSection(PluginConfigBase):
     """插件总开关与配置版本。"""
 
@@ -155,7 +185,7 @@ class CoverSection(PluginConfigBase):
         default="副歌高潮直出（58秒·推荐）",
         description=(
             "副歌高潮直出：张嘴即高潮且不刷屏；从头分段发送：连续发前 2 段语音条；"
-            "整首完整分段发送：按 60 秒连续发完整首歌曲；完整 MP3 文件：单条音频文件直发（不支持文件的平台自动回退整首语音）"
+            "整首完整分段发送：按 60 秒连续发完整首歌曲；完整 MP3 文件：优先直发，按会话能力回退分段语音或试听工坊提示"
         ),
         json_schema_extra={"label": "群聊发歌模式"},
     )
@@ -285,6 +315,9 @@ class ScopeSection(PluginConfigBase):
 VOICE_DEFAULTS: dict[str, Any] = {
     "pitch": 0,
     "auto_pitch": True,
+    "pitch_mode": "auto",
+    "octave_repair": "legacy",
+    "mix_profile": "classic",
     "index_rate": 0.28,
     "protect": 0.45,
     "volume_envelope": 0.25,
@@ -293,6 +326,7 @@ VOICE_DEFAULTS: dict[str, Any] = {
     "f0_autotune_strength": 0.5,
     "formant_shifting": False,
     "formant_qfrency": 1.0,
+    "formant_timbre": 1.0,
     "vocal_reverb": True,
 }
 
@@ -302,10 +336,14 @@ VOICE_LIMITS: dict[str, tuple[float, float]] = {
     "protect": (0.0, 0.5),
     "volume_envelope": (0.0, 1.0),
     "formant_qfrency": (0.5, 1.5),
+    "formant_timbre": (0.5, 1.5),
     "f0_autotune_strength": (0.0, 1.0),
 }
 
 VOICE_F0_METHODS = ("rmvpe", "crepe")
+VOICE_PITCH_MODES = ("auto", "original", "manual")
+VOICE_OCTAVE_REPAIRS = ("legacy", "off", "conservative")
+VOICE_MIX_PROFILES = ("classic", "soft")
 
 # 60 秒热歌现学极速猜歌内置曲池（本地无缓存或点「/猜歌 新歌」时随机抽取现学）
 QUIZ_HOT_SONGS: tuple[str, ...] = (
@@ -337,6 +375,7 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         [
             ConfigWidget(id="api_status", kind="status", label="翻唱 API 连接状态"),
             ConfigWidget(id="quick_start", kind="action", label="一键检测 / 拉起服务"),
+            ConfigWidget(id="update_api", kind="action", label="一键更新后端 API"),
         ]
         if ConfigWidget is not None
         else []
@@ -363,6 +402,15 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         self._last_start_error: str = ""
         self._unloading = False
         self._start_lock: asyncio.Lock | None = None
+        self._update_lock: asyncio.Lock | None = None
+        self._update_task: asyncio.Task | None = None
+        self._updating_api: bool = False
+        self._update_stage: str = ""
+        self._last_update_result: dict[str, Any] | None = None
+        self._remote_api_cache: dict[str, str] | None = None
+        self._remote_api_cache_ts: float = 0.0
+        self._remote_api_fail_ts: float = 0.0
+        self._remote_api_inflight: bool = False
         self._bg_proc: subprocess.Popen[bytes] | None = None
         self._wsl_distro_cache: str | None = None
         self._quizzes: dict[str, dict[str, Any]] = {}  # stream_id -> 正在进行的清唱猜歌局
@@ -376,22 +424,641 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             self._start_lock = asyncio.Lock()
         return self._start_lock
 
+    def _get_update_lock(self) -> asyncio.Lock:
+        if self._update_lock is None:
+            self._update_lock = asyncio.Lock()
+        return self._update_lock
+
+    def _maybe_schedule_remote_check(self) -> None:
+        """带 12 小时成功缓存与 10 分钟失败退避的非阻塞远端 Release 检查（绝不阻塞页面渲染）。"""
+        if self._unloading or self._remote_api_inflight:
+            return
+        now = time.monotonic()
+        if self._remote_api_cache is not None and (now - self._remote_api_cache_ts) < 12 * 3600:
+            return
+        if self._remote_api_fail_ts > 0 and (now - self._remote_api_fail_ts) < 600:
+            return
+
+        async def _probe() -> None:
+            self._remote_api_inflight = True
+            try:
+                fetched = await asyncio.to_thread(api_updater.fetch_latest_api_release, 3.0)
+                if fetched:
+                    self._remote_api_cache = fetched
+                    self._remote_api_cache_ts = time.monotonic()
+                    self._remote_api_fail_ts = 0.0
+                else:
+                    self._remote_api_fail_ts = time.monotonic()
+            except Exception:  # noqa: BLE001
+                self._remote_api_fail_ts = time.monotonic()
+            finally:
+                self._remote_api_inflight = False
+
+        with contextlib.suppress(RuntimeError):
+            self._spawn(_probe())
+
+    def _manual_update_command(self, current_version: str, *, is_local: bool, api_dir: str) -> str:
+        """按当前部署实际版本生成真实可执行的手动升级指令（绝不给 <=0.3.2 提示不存在的 --update）。"""
+        min_self_upd = str(getattr(api_updater, "MIN_SELF_UPDATE_API_VERSION", "0.3.3"))
+        supports_cli_update = bool(
+            current_version and not api_updater.is_version_older(current_version, min_self_upd)
+        )
+        is_posix_like = (not is_local) or (bool(api_dir) and self._use_wsl(api_dir)) or (os.name != "nt")
+        if supports_cli_update:
+            return "bash install.sh --update" if is_posix_like else "双击 API 目录下的 一键更新.bat"
+        if is_posix_like:
+            return "git pull --ff-only && bash install.sh --start-only（ZIP 解压部署请下载最新 Release 覆盖代码并保留 runtime/ 与 config.json 后重启）"
+        return "下载最新 Release 源码包覆盖 API 代码（保留 runtime/ 与 config.json）后重新运行 一键安装与启动.bat"
+
+    async def _api_update_status(
+        self,
+        health: dict[str, Any] | None = None,
+        *,
+        refresh_remote: bool = False,
+        allow_bg_remote: bool = False,
+    ) -> dict[str, Any]:
+        """汇总后端 API 版本差距、本机可一键更新状态与手动更新指引。"""
+        now = time.monotonic()
+        if refresh_remote and (now - self._remote_api_cache_ts >= 30.0 or self._remote_api_cache is None):
+            fetched = await asyncio.to_thread(api_updater.fetch_latest_api_release, 4.0)
+            if fetched:
+                self._remote_api_cache = fetched
+                self._remote_api_cache_ts = now
+                self._remote_api_fail_ts = 0.0
+            else:
+                self._remote_api_fail_ts = now
+        elif allow_bg_remote:
+            self._maybe_schedule_remote_check()
+
+        api_dir = self._discover_api_dir()
+        is_local = self._is_local_api()
+        current_version = str((health or {}).get("version") or "").strip()
+        if not current_version and is_local and api_dir:
+            current_version = api_updater.detect_local_version(Path(api_dir))
+
+        target_version = RECOMMENDED_API_VERSION
+        target_tag = api_updater.normalize_tag(target_version)
+        release_url = f"https://github.com/{api_updater.API_REPO_SLUG}/releases/tag/{target_tag}"
+        target_sha256 = ""
+        if self._remote_api_cache:
+            remote_ver = str(self._remote_api_cache.get("version") or "").strip()
+            if remote_ver and not api_updater.is_version_older(remote_ver, target_version):
+                target_version = remote_ver
+                target_tag = str(self._remote_api_cache.get("tag") or api_updater.normalize_tag(remote_ver))
+                release_url = str(self._remote_api_cache.get("html_url") or release_url)
+                target_sha256 = str(self._remote_api_cache.get("sha256") or "")
+
+        needs_update = bool(current_version and api_updater.is_version_older(current_version, target_version))
+        can_oneclick = bool(is_local and api_dir and (Path(api_dir) / "cover_api" / "app.py").is_file())
+        manual_cmd = self._manual_update_command(current_version, is_local=is_local, api_dir=api_dir)
+        return {
+            "current_version": current_version,
+            "recommended_version": RECOMMENDED_API_VERSION,
+            "target_version": target_version,
+            "target_tag": target_tag,
+            "target_sha256": target_sha256,
+            "needs_update": needs_update,
+            "is_local": is_local,
+            "api_dir": api_dir,
+            "can_oneclick_update": can_oneclick,
+            "updating": self._updating_api,
+            "stage": self._update_stage,
+            "last_result": dict(self._last_update_result) if self._last_update_result else None,
+            "manual_cmd": manual_cmd,
+            "release_url": release_url,
+        }
+
+    async def _check_api_busy_for_update(self) -> tuple[bool, str]:
+        """严格检查后端是否有活跃翻唱或工坊任务；任何非 200 响应或网络异常一律拦截，绝不误判空闲。"""
+        health = await self._health_info(timeout=3.0)
+        if health is None:
+            return True, "无法读取后端健康状态，为防中断任务已暂停更新"
+        if health.get("running") or int(health.get("queue") or 0) > 0 or int(health.get("active_jobs") or 0) > 0:
+            n = max(int(health.get("active_jobs") or 0), int(health.get("queue") or 0) + (1 if health.get("running") else 0), 1)
+            return True, f"当前有 {n} 个翻唱任务正在排队或执行，请等待完成或取消后再更新"
+        if health.get("studio_busy"):
+            return True, "干声工坊正在执行分离或音色训练，请等待完成或手动停止后再更新"
+
+        try:
+            resp = await self._client().get("/jobs", params={"limit": 100}, timeout=4.0)
+            if resp.status_code != 200:
+                return True, f"检查翻唱任务队列失败（HTTP {resp.status_code}），为防中断任务已暂停更新"
+            payload = resp.json()
+            jobs = payload.get("jobs") if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
+            active = [j for j in jobs if isinstance(j, dict) and j.get("status") in ("queued", "running")]
+            if active:
+                return True, f"当前有 {len(active)} 个翻唱任务正在排队或执行，请等待完成或取消后再更新"
+        except Exception as exc:  # noqa: BLE001
+            return True, f"检查翻唱任务队列失败，为防中断任务已暂停更新：{exc}"
+
+        try:
+            resp = await self._client().get("/studio/status", timeout=4.0)
+            if resp.status_code == 200:
+                data = resp.json()
+                task = data.get("task") if isinstance(data, dict) else None
+                if isinstance(task, dict) and task.get("status") in ("running", "cancelling"):
+                    return True, "干声工坊正在执行分离或音色训练，请等待完成或手动停止后再更新"
+            elif resp.status_code != 404:
+                return True, f"检查干声工坊状态失败（HTTP {resp.status_code}），为防打断训练已暂停更新"
+        except Exception as exc:  # noqa: BLE001
+            return True, f"检查干声工坊状态失败，为防打断训练已暂停更新：{exc}"
+        return False, ""
+
+    def _api_host(self) -> str:
+        try:
+            return (urlparse(self.config.cover.api_base or "http://127.0.0.1:19655").hostname or "127.0.0.1").strip()
+        except Exception:  # noqa: BLE001
+            return "127.0.0.1"
+
+    async def _enter_api_maintenance(
+        self,
+        reason: str = "插件正在更新后端 API",
+        *,
+        token: str = "",
+        ttl_seconds: float = 90.0,
+    ) -> tuple[str, str]:
+        """尝试请求后端进入带租约的维护冻结态：返回 ('locked', '') / ('unsupported', '') / ('busy', reason) / ('error', reason)。"""
+        try:
+            resp = await self._client().post(
+                "/system/maintenance",
+                json={"enabled": True, "reason": reason, "token": token, "ttl_seconds": ttl_seconds},
+                timeout=4.0,
+            )
+            if resp.status_code == 200:
+                return "locked", ""
+            if resp.status_code == 409:
+                detail = ""
+                with contextlib.suppress(Exception):
+                    detail = str(resp.json().get("detail") or "")
+                return "busy", detail or "当前有活跃任务正在运行，请等待完成后再更新"
+            if resp.status_code in (404, 405):
+                return "unsupported", ""
+            return "error", f"请求维护锁失败（HTTP {resp.status_code}），为防打断任务已暂停更新"
+        except Exception as exc:  # noqa: BLE001
+            return "error", f"请求维护锁失败，为防打断任务已暂停更新：{exc}"
+
+    async def _leave_api_maintenance(self, *, token: str = "") -> None:
+        with contextlib.suppress(Exception):
+            await self._client().post(
+                "/system/maintenance",
+                json={"enabled": False, "reason": "", "token": token},
+                timeout=3.0,
+            )
+
+    async def _wait_port_free(self, port: int, *, host: str = "", timeout: float = 8.0) -> bool:
+        """用真实 TCP 监听探测（含 IPv4/IPv6）等待本机端口彻底释放。"""
+        target_host = host or self._api_host()
+        deadline = time.monotonic() + max(0.5, timeout)
+        while time.monotonic() < deadline:
+            if not await asyncio.to_thread(api_updater.is_port_listening, port, target_host):
+                return True
+            await asyncio.sleep(0.25)
+        return not await asyncio.to_thread(api_updater.is_port_listening, port, target_host)
+
+    async def _run_thread_uninterruptible(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """
+        在后台线程执行关键磁盘事务：先 ensure_future 持有 Task 引用，
+        即使外层协程在执行中途收到 CancelledError，也会屏蔽并死等到后台线程真正退出，
+        然后再重抛 CancelledError 触发事务回滚，确保绝不提前释放锁或删临时目录。
+        """
+        fut = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
+        cancelled = False
+        while True:
+            try:
+                res = await asyncio.shield(fut)
+                if cancelled:
+                    raise asyncio.CancelledError
+                return res
+            except asyncio.CancelledError:
+                cancelled = True
+                if fut.done():
+                    raise
+
+    async def _run_api_update(
+        self,
+        *,
+        target_tag: str = "",
+        expected_sha256: str = "",
+        force: bool = False,
+        allow_downgrade: bool = False,
+        use_mirror: bool = True,
+    ) -> dict[str, Any]:
+        """执行本机后端 API 事务级零损一键更新（目录锁 + 维护冻结 + 真实端口核验 + 目标版本校验 + 抗取消回滚）。"""
+        lock = self._get_update_lock()
+        if lock.locked():
+            return {
+                "ok": False,
+                "busy": True,
+                "conflict_code": "updating",
+                "message": self._update_stage or "后端 API 正在更新中，请稍候…",
+            }
+
+        async with lock:
+            self._updating_api = True
+            self._update_stage = "正在检查后端状态与目录…"
+            self._last_update_result = None
+            result: dict[str, Any] = {"ok": False, "message": ""}
+            maint_token = uuid.uuid4().hex
+            maint_attempted = False
+            maint_locked = False
+            stopped_service = False
+            dir_lock_cm: Any = None
+            tmp_dir_obj: Any = None
+            backup_dir: Path | None = None
+            api_root: Path | None = None
+            was_online = False
+            old_version = ""
+            requirements_changed = False
+            port = self._api_port()
+            host = self._api_host()
+
+            async def _rollback_transaction(reason_msg: str) -> dict[str, Any]:
+                nonlocal backup_dir, api_root, was_online, old_version, requirements_changed
+                self._update_stage = "正在执行安全回滚并恢复旧版…"
+                rolled_back = False
+                rollback_note = ""
+                conflict_code = "update_failed"
+                if api_root is not None and backup_dir is not None and backup_dir.is_dir():
+                    try:
+                        # 先确保任何残留的新版进程已彻底退出并释放端口；端口未释放绝不强行覆盖文件
+                        if await asyncio.to_thread(api_updater.is_port_listening, port, host):
+                            with contextlib.suppress(Exception):
+                                await asyncio.to_thread(self._stop_listener, str(api_root), port)
+                            if not await self._wait_port_free(port, host=host, timeout=6.0):
+                                return {
+                                    "ok": False,
+                                    "rolled_back": False,
+                                    "conflict_code": "rollback_blocked",
+                                    "backup_dir": str(backup_dir),
+                                    "message": (
+                                        f"{reason_msg}；端口 {port} 仍有残留进程未释放，已保留备份于 {backup_dir}，"
+                                        "请手动结束残留进程后恢复或重试"
+                                    ),
+                                }
+
+                        await self._run_thread_uninterruptible(api_updater.restore_backup, api_root, backup_dir)
+                        req_restored = True
+                        if requirements_changed:
+                            if self._use_wsl(str(api_root)):
+                                distro = self._detect_wsl_distro()
+                                req_restored = bool(distro) and bool(await self._run_thread_uninterruptible(
+                                    api_updater.restore_requirements_wsl,
+                                    distro,
+                                    self._win_to_wsl_path(str(api_root)),
+                                    backup_dir,
+                                    use_mirror=use_mirror,
+                                ))
+                            else:
+                                req_restored = bool(await self._run_thread_uninterruptible(
+                                    api_updater.restore_requirements_local,
+                                    api_root,
+                                    backup_dir,
+                                    use_mirror=use_mirror,
+                                ))
+                        if not req_restored:
+                            return {
+                                "ok": False,
+                                "rolled_back": False,
+                                "conflict_code": "rollback_incomplete",
+                                "backup_dir": str(backup_dir),
+                                "message": (
+                                    f"{reason_msg}；旧版源码已还原，但依赖环境自动回滚未完全通过（备份位于 {backup_dir}），"
+                                    "请检查 service-venv 依赖状态"
+                                ),
+                            }
+
+                        rolled_back = True
+                        conflict_code = "rolled_back"
+                        if was_online:
+                            ok_old, _ = await self._start_api()
+                            old_h = await self._health_info(timeout=3.0) if ok_old else None
+                            old_ok = bool(
+                                old_h and old_h.get("status") == "ok" and (
+                                    not old_version
+                                    or api_updater.parse_semver(str(old_h.get("version") or ""))
+                                    == api_updater.parse_semver(old_version)
+                                )
+                            )
+                            rollback_note = (
+                                f"，已自动恢复旧版 v{old_version or '?'} 并验证服务在线"
+                                if old_ok
+                                else "，已还原旧版代码与依赖（请手动重拉旧服务）"
+                            )
+                        else:
+                            rollback_note = "，已自动还原旧版代码与依赖"
+                    except Exception as rb_exc:  # noqa: BLE001
+                        rollback_note = f"（自动回滚失败：{rb_exc}，旧代码备份位于 {backup_dir}）"
+                return {
+                    "ok": False,
+                    "rolled_back": rolled_back,
+                    "conflict_code": conflict_code,
+                    "backup_dir": str(backup_dir) if backup_dir else "",
+                    "message": f"{reason_msg}{rollback_note}",
+                }
+
+            try:
+                if not self._is_local_api():
+                    result = {
+                        "ok": False,
+                        "conflict_code": "remote_only",
+                        "message": "当前连接的是远程翻唱 API，不支持本地覆盖；请在后端服务器手动更新",
+                    }
+                    return result
+
+                api_dir_str = self._discover_api_dir()
+                if not api_dir_str or not (Path(api_dir_str) / "cover_api" / "app.py").is_file():
+                    result = {
+                        "ok": False,
+                        "conflict_code": "missing_dir",
+                        "message": "未找到本机 API 文件夹，请先在插件设置填写「API 文件夹路径」",
+                    }
+                    return result
+                api_root = Path(api_dir_str).resolve()
+
+                # 获取跨 Windows/WSL 原子目录互斥锁（覆盖插件、独立脚本与并发重试）
+                dir_lock_cm = api_updater.directory_update_lock(api_root)
+                try:
+                    dir_lock_cm.__enter__()
+                except Exception as exc:  # noqa: BLE001
+                    dir_lock_cm = None
+                    result = {"ok": False, "busy": True, "conflict_code": "dir_locked", "message": str(exc)}
+                    return result
+
+                was_online_health = await self._health_info(timeout=2.5)
+                was_online = was_online_health is not None
+                port_initially_open = await asyncio.to_thread(api_updater.is_port_listening, port, host)
+                old_version = str((was_online_health or {}).get("version") or "").strip() or api_updater.detect_local_version(api_root)
+
+                # 若端口被占但 /health 不可达，说明是陌生进程占着端口，拒绝覆盖写盘
+                if not was_online and port_initially_open:
+                    result = {
+                        "ok": False,
+                        "conflict_code": "port_occupied",
+                        "message": f"端口 {port} 当前被非麦弦 API 进程占用，未修改任何文件；请先释放该端口后再更新",
+                    }
+                    return result
+
+                # 下载前先做一次只读忙碌预检（避免用户正在跑大任务时白下载）
+                if was_online:
+                    busy0, reason0 = await self._check_api_busy_for_update()
+                    if busy0:
+                        result = {"ok": False, "busy": True, "conflict_code": "busy", "message": reason0}
+                        return result
+
+                if not force:
+                    dirty, detail = await asyncio.to_thread(api_updater.check_git_dirty, api_root)
+                    if dirty:
+                        result = {
+                            "ok": False,
+                            "conflict_code": "git_dirty",
+                            "message": f"检测到本机 API 目录存在未提交 Git 改动（{detail}），已跳过自动覆盖以防丢失修改",
+                        }
+                        return result
+
+                tag = api_updater.normalize_tag(target_tag or RECOMMENDED_API_VERSION)
+                sha_expected = (expected_sha256 or "").strip().lower()
+                if not target_tag and self._remote_api_cache:
+                    remote_ver = str(self._remote_api_cache.get("version") or "").strip()
+                    if remote_ver and not api_updater.is_version_older(remote_ver, RECOMMENDED_API_VERSION):
+                        tag = str(self._remote_api_cache.get("tag") or api_updater.normalize_tag(remote_ver))
+                        sha_expected = sha_expected or str(self._remote_api_cache.get("sha256") or "")
+
+                import tempfile
+
+                tmp_dir_obj = tempfile.TemporaryDirectory(prefix="feiyu-plugin-upd-")
+                tmp_dir = Path(tmp_dir_obj.name)
+                archive = tmp_dir / "api-release.zip"
+                self._update_stage = f"正在下载后端更新包 {tag}（当前服务不受影响）…"
+                downloaded_from = await asyncio.to_thread(
+                    api_updater.download_release_zip,
+                    tag,
+                    archive,
+                    use_mirror=use_mirror,
+                    expected_sha256=sha_expected,
+                )
+                self._update_stage = "正在校验更新包完整性与版本绑定…"
+                src_root = await asyncio.to_thread(
+                    api_updater.extract_validated_source,
+                    archive,
+                    tmp_dir / "src",
+                )
+                pkg_version = api_updater.validate_package_version(
+                    api_updater.detect_local_version(src_root),
+                    target_tag=tag,
+                    old_version=old_version,
+                    allow_downgrade=allow_downgrade,
+                )
+
+                self._update_stage = "正在备份当前后端代码…"
+                backup_dir = await asyncio.to_thread(api_updater.create_backup, api_root, old_version)
+
+                # 包已就绪且备份完成：现在才申请服务端带 TTL 租约的维护锁，紧接停服
+                if was_online:
+                    maint_attempted = True
+                    m_state, m_msg = await self._enter_api_maintenance(token=maint_token, ttl_seconds=90.0)
+                    if m_state == "locked":
+                        maint_locked = True
+                    elif m_state in ("busy", "error"):
+                        result = {"ok": False, "busy": True, "conflict_code": "busy", "message": m_msg}
+                        return result
+                    else:
+                        # 兼容旧版缺少维护接口：在备份完成后、停服前最后时刻复核一次队列
+                        busy2, reason2 = await self._check_api_busy_for_update()
+                        if busy2:
+                            result = {"ok": False, "busy": True, "conflict_code": "busy", "message": reason2}
+                            return result
+
+                    self._update_stage = "正在温柔停止旧版后端并确认端口释放…"
+                    try:
+                        await asyncio.to_thread(self._stop_listener, str(api_root), port)
+                    except Exception as exc:  # noqa: BLE001
+                        result = {
+                            "ok": False,
+                            "conflict_code": "port_occupied",
+                            "message": f"停止旧版后端失败，未修改任何文件：{exc}",
+                        }
+                        return result
+                    if self._started_flag:
+                        with contextlib.suppress(OSError):
+                            self._started_flag.unlink(missing_ok=True)
+                    self._bg_proc = None
+
+                    if not await self._wait_port_free(port, host=host, timeout=8.0):
+                        result = {
+                            "ok": False,
+                            "conflict_code": "port_occupied",
+                            "message": f"端口 {port} 仍处于监听状态（可能被外部进程占用），未修改任何文件；请先手动关闭占用进程后重试",
+                        }
+                        return result
+                    stopped_service = True
+                    maint_locked = False
+                    await asyncio.sleep(0.3)
+
+                # -------- 关键事务提交区：不可中断等待后台写盘线程，拦截 BaseException（含 CancelledError） --------
+                try:
+                    self._update_stage = "正在按白名单无损替换后端代码（保留模型/配置/常唱曲库）…"
+                    summary = await self._run_thread_uninterruptible(
+                        api_updater.apply_whitelist_update, src_root, api_root, backup_dir=backup_dir,
+                    )
+
+                    requirements_changed = bool(summary["requirements_changed"])
+                    pip_ran = False
+                    if requirements_changed:
+                        self._update_stage = "检测到依赖更新，正在增量同步 API 虚拟环境…"
+                        if self._use_wsl(str(api_root)):
+                            distro = self._detect_wsl_distro()
+                            if distro:
+                                pip_ran = await self._run_thread_uninterruptible(
+                                    api_updater.sync_requirements_wsl,
+                                    distro,
+                                    self._win_to_wsl_path(str(api_root)),
+                                    use_mirror=use_mirror,
+                                    backup_dir=backup_dir,
+                                )
+                        else:
+                            pip_ran = await self._run_thread_uninterruptible(
+                                api_updater.sync_requirements_local,
+                                api_root,
+                                use_mirror=use_mirror,
+                                backup_dir=backup_dir,
+                            )
+
+                    restarted = False
+                    new_ver = summary["new_version"] or pkg_version
+                    if was_online or self.config.cover.auto_start_api:
+                        self._update_stage = f"正在启动新版后端 v{pkg_version} 并校验目标版本就绪…"
+                        ok_start, start_msg = await self._start_api()
+                        if not ok_start:
+                            raise RuntimeError(f"新版后端启动失败：{start_msg}")
+                        new_health = await self._health_info(timeout=3.0)
+                        if not new_health or new_health.get("status") != "ok":
+                            raise RuntimeError("新版后端健康检查未返回就绪状态")
+                        actual_ver = str(new_health.get("version") or "").strip()
+                        if not actual_ver or api_updater.parse_semver(actual_ver) != api_updater.parse_semver(pkg_version):
+                            raise RuntimeError(
+                                f"重启后后端报告版本 v{actual_ver or '?'} 与目标版本 v{pkg_version} 不一致"
+                            )
+                        new_ver = actual_ver
+                        restarted = True
+
+                    result = {
+                        "ok": True,
+                        "old_version": old_version,
+                        "new_version": new_ver,
+                        "target_tag": tag,
+                        "downloaded_from": downloaded_from,
+                        "backup_dir": str(backup_dir),
+                        "updated_files": summary["updated_files"],
+                        "removed_files": summary["removed_files"],
+                        "requirements_changed": requirements_changed,
+                        "pip_ran": pip_ran,
+                        "restarted": restarted,
+                        "message": (
+                            f"后端 API 已无损更新：v{old_version or '?'} -> v{new_ver or '?'} "
+                            f"（同步 {summary['updated_files']} 个文件"
+                            + ("，已增量更新依赖" if pip_ran else "")
+                            + "）"
+                        ),
+                    }
+                    return result
+                except asyncio.CancelledError:
+                    if not result.get("rolled_back") and backup_dir is not None:
+                        result = await _rollback_transaction("更新被中途取消")
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    result = await _rollback_transaction(f"更新失败：{exc}")
+                    return result
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                code = "version_mismatch" if ("版本" in str(exc) or "校验和" in str(exc)) else "update_failed"
+                result = {"ok": False, "conflict_code": code, "message": f"更新失败：{exc}"}
+                return result
+            finally:
+                if (maint_locked or maint_attempted) and not stopped_service:
+                    await self._leave_api_maintenance(token=maint_token)
+                if tmp_dir_obj is not None:
+                    with contextlib.suppress(Exception):
+                        tmp_dir_obj.cleanup()
+                if dir_lock_cm is not None:
+                    with contextlib.suppress(Exception):
+                        dir_lock_cm.__exit__(None, None, None)
+                self._updating_api = False
+                self._update_stage = ""
+                self._last_update_result = dict(result)
+                self._update_task = None
+
     # -------------------------------------------------------- 配置页运行时控件
     async def get_config_widget_state(self) -> dict[str, Any]:
         if ConfigWidgetState is None:
             return {}
         health = await self._health_info()
         base = (self.config.cover.api_base or "http://127.0.0.1:19655").strip()
+        upd = await self._api_update_status(health, refresh_remote=False, allow_bg_remote=True)
+
+        if self._updating_api:
+            stage = self._update_stage or "正在无损更新后端 API，请稍候…"
+            return {
+                "api_status": ConfigWidgetState(text=stage, tone="warning"),
+                "quick_start": ConfigWidgetState(text="等待更新完成", tone="neutral", disabled=True),
+                "update_api": ConfigWidgetState(text="更新中…", tone="warning", disabled=True),
+            }
+
+        def _update_widget() -> Any:
+            if upd["needs_update"]:
+                if upd["can_oneclick_update"]:
+                    return ConfigWidgetState(
+                        text=f"一键更新至 v{upd['target_version']}",
+                        tone="warning",
+                    )
+                return ConfigWidgetState(
+                    text=f"需手动升级至 v{upd['target_version']}",
+                    tone="warning",
+                    disabled=True,
+                )
+            if upd["current_version"]:
+                return ConfigWidgetState(
+                    text=f"后端已是最新 (v{upd['current_version']})",
+                    tone="neutral",
+                    disabled=True,
+                )
+            if upd["can_oneclick_update"]:
+                return ConfigWidgetState(
+                    text=f"检查并更新至 v{upd['target_version']}",
+                    tone="neutral",
+                )
+            return ConfigWidgetState(text="未定位本地后端目录", tone="neutral", disabled=True)
+
         if health is not None:
             self._last_start_error = ""
             ver = health.get("version") or ""
             ver_txt = f" v{ver}" if ver else ""
+            if upd["needs_update"]:
+                if upd["can_oneclick_update"]:
+                    status_txt = (
+                        f"服务在线{ver_txt}（{base}）· 麦弦插件推荐搭配后端 v{upd['target_version']}，"
+                        "点击下方「一键更新」可无损升级（保留模型/配置/常唱曲库）"
+                    )
+                else:
+                    status_txt = (
+                        f"远程服务在线{ver_txt}（{base}）· 建议升级至 v{upd['target_version']}：{upd['manual_cmd']}"
+                    )
+                return {
+                    "api_status": ConfigWidgetState(text=status_txt, tone="warning"),
+                    "quick_start": ConfigWidgetState(text="重新检测状态", tone="neutral"),
+                    "update_api": _update_widget(),
+                }
+            if self._last_update_result and not self._last_update_result.get("ok"):
+                extra = f" · 上次更新提示：{self._last_update_result.get('message', '')}"
+            else:
+                extra = ""
             return {
                 "api_status": ConfigWidgetState(
-                    text=f"服务在线{ver_txt}（{base}），可随时点歌或打开侧边栏「麦弦」",
+                    text=f"服务在线{ver_txt}（{base}），可随时点歌或打开侧边栏「麦弦」{extra}",
                     tone="success",
                 ),
                 "quick_start": ConfigWidgetState(text="重新检测状态", tone="neutral"),
+                "update_api": _update_widget(),
             }
         if self._starting:
             return {
@@ -400,6 +1067,7 @@ class FeiyuCoverPlugin(MaiBotPlugin):
                     tone="warning",
                 ),
                 "quick_start": ConfigWidgetState(text="拉起中…", tone="warning", disabled=True),
+                "update_api": ConfigWidgetState(text="等待服务就绪", tone="neutral", disabled=True),
             }
         detected = self._discover_api_dir()
         if self._last_start_error:
@@ -420,12 +1088,33 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         return {
             "api_status": ConfigWidgetState(text=tip, tone=tone),
             "quick_start": ConfigWidgetState(text="立即检测并拉起", tone="neutral"),
+            "update_api": _update_widget(),
         }
 
+    def _spawn_update_task(self, coro: Any) -> asyncio.Task:
+        """单独托管更新任务，使 on_unload 能等待其原子提交或回滚，不被普通任务批量强杀。"""
+        task = asyncio.create_task(coro)
+        self._update_task = task
+
+        def _done(t: asyncio.Task) -> None:
+            if self._update_task is t:
+                self._update_task = None
+
+        task.add_done_callback(_done)
+        return task
+
     async def on_config_widget_action(self, action_id: str) -> None:
+        if action_id == "update_api":
+            if self._updating_api or self._starting or self._get_update_lock().locked():
+                return
+            self._updating_api = True
+            self._update_stage = "已提交后端无损更新，正在准备检查…"
+            self._last_update_result = None
+            self._spawn_update_task(self._run_api_update())
+            return
         if action_id != "quick_start":
             return
-        if await self._health_ok() or self._starting:
+        if await self._health_ok() or self._starting or self._updating_api:
             return
         if self._can_auto_start(ignore_switch=True):
             self._starting = True
@@ -787,7 +1476,7 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             return "已跳过（自动关闭已禁用或非本地 API）"
         try:
             meta = self._read_started_flag()
-            if not meta and not cover.auto_start_api:
+            if not meta:
                 return "未接管外部服务"
             if (cover.api_stop_cmd.strip() and meta.get("mode") == "custom"
                     and meta.get("port") == self._api_port()):
@@ -877,17 +1566,49 @@ class FeiyuCoverPlugin(MaiBotPlugin):
 
     @staticmethod
     def _voice_body(voice: dict[str, Any], pitch_override: Any = None) -> dict[str, Any]:
-        """把内部音色配置收敛成 API 接受的 voice 字典（类型强转 + 可选模型对）。
+        """把内部音色配置收敛成 API 接受的 voice 字典（统一工坊与群聊的调音与缓存契约）。
 
         pitch_override 用于 /cover 顶层的 pitch 参数覆盖；None 表示用音色里的值。
         """
-        pitch = voice.get("pitch", 0) if pitch_override is None else pitch_override
+        raw_pitch = voice.get("pitch", 0) if pitch_override is None else pitch_override
+        pitch = int(raw_pitch)
+        raw_mode = str(voice.get("pitch_mode") or "").strip().lower()
+        if pitch_override is not None and int(pitch_override) != 0:
+            pitch_mode = "manual"
+            auto_pitch = False
+        elif raw_mode in VOICE_PITCH_MODES:
+            pitch_mode = raw_mode
+            if pitch != 0:
+                pitch_mode = "manual"
+                auto_pitch = False
+            elif pitch_mode == "manual":
+                pitch_mode = "auto" if bool(voice.get("auto_pitch", True)) else "original"
+                auto_pitch = pitch_mode == "auto"
+            else:
+                auto_pitch = pitch_mode == "auto"
+        else:
+            if pitch != 0:
+                pitch_mode = "manual"
+                auto_pitch = False
+            else:
+                auto_pitch = bool(voice.get("auto_pitch", True))
+                pitch_mode = "auto" if auto_pitch else "original"
+
+        octave_repair = str(voice.get("octave_repair") or "legacy").strip().lower()
+        if octave_repair not in VOICE_OCTAVE_REPAIRS:
+            octave_repair = "legacy"
+        mix_profile = str(voice.get("mix_profile") or "classic").strip().lower()
+        if mix_profile not in VOICE_MIX_PROFILES:
+            mix_profile = "classic"
         f0 = voice.get("f0_method", "rmvpe")
         if f0 not in VOICE_F0_METHODS:
             f0 = "rmvpe"
         return {
-            "pitch": int(pitch),
-            "auto_pitch": bool(voice.get("auto_pitch", True)),
+            "pitch": pitch,
+            "auto_pitch": auto_pitch,
+            "pitch_mode": pitch_mode,
+            "octave_repair": octave_repair,
+            "mix_profile": mix_profile,
             "index_rate": float(voice.get("index_rate", 0.28)),
             "protect": float(voice.get("protect", 0.45)),
             "volume_envelope": float(voice.get("volume_envelope", 0.25)),
@@ -896,6 +1617,7 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             "f0_autotune_strength": float(voice.get("f0_autotune_strength", 0.5)),
             "formant_shifting": bool(voice.get("formant_shifting", False)),
             "formant_qfrency": float(voice.get("formant_qfrency", 1.0)),
+            "formant_timbre": float(voice.get("formant_timbre", 1.0)),
             "vocal_reverb": bool(voice.get("vocal_reverb", True)),
             **({"model": voice["model"]} if voice.get("model") else {}),
             **({"index": voice["index"]} if voice.get("index") else {}),
@@ -971,9 +1693,38 @@ class FeiyuCoverPlugin(MaiBotPlugin):
                 value = int(round(num)) if isinstance(default, int) else round(num, 3)
             elif key == "f0_method":
                 value = value if value in VOICE_F0_METHODS else default
+            elif key == "pitch_mode":
+                val = str(value or "").strip().lower()
+                value = val if val in VOICE_PITCH_MODES else default
+            elif key == "octave_repair":
+                val = str(value or "").strip().lower()
+                value = val if val in VOICE_OCTAVE_REPAIRS else default
+            elif key == "mix_profile":
+                val = str(value or "").strip().lower()
+                value = val if val in VOICE_MIX_PROFILES else default
             elif isinstance(default, bool):
                 value = bool(value)
             clean[key] = value
+
+        # 统一对齐 pitch / auto_pitch / pitch_mode 语义，避免旧配置或手动改半音出现矛盾
+        if "pitch_mode" in incoming and str(incoming.get("pitch_mode") or "").strip().lower() in VOICE_PITCH_MODES:
+            mode = clean["pitch_mode"]
+            if mode == "auto":
+                clean["pitch"] = 0
+                clean["auto_pitch"] = True
+            elif mode == "original":
+                clean["pitch"] = 0
+                clean["auto_pitch"] = False
+            else:
+                clean["auto_pitch"] = False
+                if clean["pitch"] == 0:
+                    clean["pitch_mode"] = "original"
+        else:
+            if clean["pitch"] != 0:
+                clean["pitch_mode"] = "manual"
+                clean["auto_pitch"] = False
+            else:
+                clean["pitch_mode"] = "auto" if clean["auto_pitch"] else "original"
 
         for key in ("model", "index"):
             value = incoming.get(key)
@@ -1007,15 +1758,31 @@ class FeiyuCoverPlugin(MaiBotPlugin):
     def _api_base(self) -> str:
         return (self.config.cover.api_base.strip() or "http://127.0.0.1:19655").rstrip("/")
 
-    @API("jingge_state", description="读取音色参数、服务地址与健康状态")
+    @API("jingge_state", description="读取音色参数、服务地址、健康状态与后端版本提醒")
     async def jingge_state(self) -> dict[str, Any]:
-        ok = await self._health_ok()
-        if ok:
+        health_raw = await self._health_info()
+        ok = health_raw is not None
+        if self._updating_api:
+            health = {
+                "ok": False,
+                "starting": True,
+                "updating": True,
+                "version": str((health_raw or {}).get("version") or ""),
+                "message": self._update_stage or "正在更新后端 API，请稍候…",
+            }
+        elif ok:
             self._last_start_error = ""
-            health = {"ok": True, "starting": False, "message": "服务在线"}
+            ver = str((health_raw or {}).get("version") or "")
+            health = {
+                "ok": True,
+                "starting": False,
+                "updating": False,
+                "version": ver,
+                "message": f"服务在线 v{ver}" if ver else "服务在线",
+            }
         elif self._starting:
             # 正在自动拉起：给一个明确的缓冲提示，前端用黄色脉冲点显示
-            health = {"ok": False, "starting": True,
+            health = {"ok": False, "starting": True, "updating": False,
                       "message": "服务正在拉起中，请稍候…"}
         else:
             # 页面查询是只读的，不触发自动拉起；给出可操作提示（若有上次失败原因则直接展示）
@@ -1027,7 +1794,8 @@ class FeiyuCoverPlugin(MaiBotPlugin):
                 tip = "服务离线；请在插件设置填写「API 文件夹路径」即可自动拉起"
             else:
                 tip = "服务离线；请在插件设置开启「自动拉起本地服务」"
-            health = {"ok": False, "starting": False, "message": tip}
+            health = {"ok": False, "starting": False, "updating": False, "message": tip}
+        api_update = await self._api_update_status(health_raw, refresh_remote=False, allow_bg_remote=True)
         return {
             "voice": self._load_voice(),
             "defaults": dict(VOICE_DEFAULTS),
@@ -1036,6 +1804,54 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             "f0_methods": list(VOICE_F0_METHODS),
             "api_base": self.config.cover.api_base,
             "health": health,
+            "api_update": api_update,
+        }
+
+    @API("jingge_api_update_check", description="查询翻唱后端 API 版本状态与最新 Release")
+    async def jingge_api_update_check(self, refresh: bool = False) -> dict[str, Any]:
+        health_raw = await self._health_info()
+        return await self._api_update_status(health_raw, refresh_remote=bool(refresh), allow_bg_remote=not bool(refresh))
+
+    @API("jingge_api_update_run", description="后台触发本机翻唱后端 API 零损一键更新")
+    async def jingge_api_update_run(self, target_tag: str = "", force: bool = False) -> dict[str, Any]:
+        if self._updating_api or self._get_update_lock().locked():
+            return {
+                "ok": True,
+                "started": False,
+                "updating": True,
+                "conflict_code": "updating",
+                "message": self._update_stage or "后端 API 正在更新中，请稍候…",
+            }
+        if not self._is_local_api():
+            upd = await self._api_update_status(await self._health_info(), refresh_remote=False)
+            return {
+                "ok": False,
+                "started": False,
+                "conflict_code": "remote_only",
+                "manual_cmd": upd["manual_cmd"],
+                "message": f"当前为远程部署，请在后端服务器手动更新：{upd['manual_cmd']}",
+            }
+        api_dir = self._discover_api_dir()
+        if not api_dir or not (Path(api_dir) / "cover_api" / "app.py").is_file():
+            return {
+                "ok": False,
+                "started": False,
+                "conflict_code": "missing_dir",
+                "message": "未找到本机 API 文件夹，请先在插件设置填写「API 文件夹路径」",
+            }
+        if await self._health_ok(timeout=2.0):
+            busy, reason = await self._check_api_busy_for_update()
+            if busy:
+                return {"ok": False, "started": False, "busy": True, "conflict_code": "busy", "message": reason}
+        self._updating_api = True
+        self._update_stage = "已提交后端无损更新，正在准备下载校验…"
+        self._last_update_result = None
+        self._spawn_update_task(self._run_api_update(target_tag=target_tag, force=bool(force)))
+        return {
+            "ok": True,
+            "started": True,
+            "updating": True,
+            "message": "已开始后台无损更新后端 API（将自动保留模型、配置与常唱曲库）…",
         }
 
     @API("jingge_recheck", description="重新检测并在需要时拉起服务（返回最新状态）")
@@ -1069,9 +1885,13 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         presets = self._load_presets()
         current = self._load_voice()
         active = self._match_active_preset(current, presets)
-        # 只回名称和对应模型标签，列表不必带全部参数（前端加载时再取详情）
+        # 返回名称、模型路径与规范化后的参数，供试听工坊零延迟载入草稿（不改动群聊生效音色）
         items = [
-            {"name": name, "model": cfg.get("model", "")}
+            {
+                "name": name,
+                "model": cfg.get("model", ""),
+                "voice": self._save_voice(cfg, persist=False),
+            }
             for name, cfg in sorted(presets.items())
         ]
         return {"ok": True, "presets": items, "active": active}
@@ -1154,8 +1974,8 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     @API("jingge_cache_config", description="保存缓存清理阈值到 API 配置")
-    async def jingge_cache_config(self, enabled: bool = True, max_age_days: int = 7,
-                                  max_size_mb: int = 2048, keep_jobs: int = 30,
+    async def jingge_cache_config(self, enabled: bool = True, max_age_days: int = 14,
+                                  max_size_mb: int = 4096, keep_jobs: int = 30,
                                   check_interval_hours: int = 24) -> dict[str, Any]:
         payload = {
             "enabled": bool(enabled),
@@ -1166,6 +1986,43 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         }
         try:
             resp = await self._client().post("/cache/config", json=payload, timeout=15.0)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    @API("jingge_library_list", description="读取常唱曲库（永久保留分离缓存的曲目列表）")
+    async def jingge_library_list(self) -> dict[str, Any]:
+        try:
+            resp = await self._client().get("/library/pinned", timeout=10.0)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "items": [], "count": 0, "error": f"{type(exc).__name__}: {exc}"}
+
+    @API("jingge_library_pin", description="把指定已完成任务的分离缓存固定到常唱曲库，免受清理")
+    async def jingge_library_pin(self, job_id: str = "", sep_key: str = "") -> dict[str, Any]:
+        payload = {"job_id": str(job_id or "").strip(), "sep_key": str(sep_key or "").strip()}
+        try:
+            resp = await self._client().post("/library/pin", json=payload, timeout=15.0)
+            if resp.status_code >= 400:
+                detail = ""
+                try:
+                    detail = str((resp.json() or {}).get("detail") or "")
+                except Exception:  # noqa: BLE001
+                    detail = resp.text[:200]
+                return {"ok": False, "error": detail or f"HTTP {resp.status_code}"}
+            return resp.json()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
+    @API("jingge_library_unpin", description="取消常唱曲库锁定")
+    async def jingge_library_unpin(self, target: str) -> dict[str, Any]:
+        tok = str(target or "").strip()
+        if not tok:
+            return {"ok": False, "error": "缺少目标标识"}
+        try:
+            resp = await self._client().delete(f"/library/pin/{tok}", timeout=15.0)
             resp.raise_for_status()
             return resp.json()
         except Exception as exc:  # noqa: BLE001
@@ -1384,6 +2241,20 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             "preview_seconds": preview_seconds,
             "source_hint": source_hint,
         }
+        options = {"pitch_mode": ("auto", "original", "manual"),
+                   "octave_repair": ("legacy", "off", "conservative"),
+                   "mix_profile": ("classic", "soft")}
+        for key, allowed in options.items():
+            value = draft.get(key)
+            if value is not None:
+                if value not in allowed:
+                    return {"ok": False, "error": f"不支持的调音选项：{key}"}
+                body["voice"][key] = value
+        if "tuning_start" in data:
+            offset = data["tuning_start"]
+            if type(offset) not in (float, int) or not 0 <= offset <= 3600 or not 5 <= preview_seconds <= 15:
+                return {"ok": False, "error": "短句试听需要有效的起点和 5–15 秒时长"}
+            body["tuning_start"] = offset
         if upload_id:
             body.pop('song')
             body.pop('source_hint')
@@ -1451,6 +2322,20 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
+    @API("jingge_set_compute", description="切换显卡算力档位（桌面护航 / 均衡加速 / 满血算力）")
+    async def jingge_set_compute(self, profile: str = "eco") -> dict[str, Any]:
+        target = (profile or "eco").strip().lower()
+        if target not in ("eco", "balanced", "turbo"):
+            return {"ok": False, "error": f"不支持的算力档位：{target}"}
+        try:
+            resp = await self._client().post("/system/compute", json={"profile": target}, timeout=8.0)
+            if resp.status_code == 404:
+                return {"ok": False, "error": "当前翻唱 API 版本较旧（未包含算力档位接口），请重启更新后的 API"}
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+
     @API("jingge_cancel", description="取消排队中或渲染中的翻唱任务")
     async def jingge_cancel(self, job_id: str) -> dict[str, Any]:
         jid = (job_id or "").strip()
@@ -1461,9 +2346,15 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             if resp.status_code == 404:
                 return {"ok": False, "message": "任务不存在"}
             resp.raise_for_status()
+            result = resp.json()
+            if not result.get("ok"):
+                return result
+            watcher = getattr(self, "_watchers", {}).get(jid)
+            if watcher is not None:
+                watcher.cancel()
             self._pending.pop(jid, None)
             self._save_state()
-            return resp.json()
+            return result
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "message": f"取消失败：{exc}"}
 
@@ -1554,6 +2445,33 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             f"/jobs/{job_id}/voice-part/{part}", chunk, 120.0)
         return {"audio": encoded, "chunk": idx, "chunks": total,
                 "content_type": content_type, "size_kb": round(size / 1024, 1), "part": part}
+
+    @API("jingge_comparison", description="准备同句多轨对照试听")
+    async def jingge_comparison(self, job_id: str, start_ms: int = 0, seconds: int = 8) -> dict[str, Any]:
+        if not re.fullmatch(r"[0-9a-f]{12}", job_id or "") or not 0 <= start_ms <= 3_600_000 or not 5 <= seconds <= 15:
+            return {"ok": False, "error": "对照试听参数无效"}
+        try:
+            response = await self._client().get(
+                f"/jobs/{job_id}/comparison", params={"start_ms": start_ms, "seconds": seconds}, timeout=120.0,
+            )
+            if response.status_code == 429:
+                return {"ok": False, "error": "正在准备另一段试听，请稍后重试"}
+            response.raise_for_status()
+            return response.json()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": f"试听片段准备失败（{type(exc).__name__}）"}
+
+    @API("jingge_comparison_audio", description="分片读取同句对照的 WAV 音频")
+    async def jingge_comparison_audio(self, job_id: str, start_ms: int, seconds: int,
+                                      track: str, chunk: int = 0) -> dict[str, Any]:
+        if (not re.fullmatch(r"[0-9a-f]{12}", job_id or "")
+                or track not in ("input", "separated", "dry", "mix", "qq", "qq_soft")
+                or not 0 <= start_ms <= 3_600_000 or not 5 <= seconds <= 15):
+            raise ValueError("对照试听参数无效")
+        target = f"/jobs/{job_id}/comparison/{track}?start_ms={start_ms}&seconds={seconds}"
+        encoded, index, count, size, mime = await self._audio_rpc_chunk(target, chunk, 120.0)
+        return {"audio": encoded, "chunk": index, "chunks": count,
+                "size_kb": round(size / 1024, 1), "content_type": mime}
 
     @API("jingge_file", description="分片读取完整成品音频")
     async def jingge_file(self, job_id: str, chunk: int = 0) -> dict[str, Any]:
@@ -1809,21 +2727,37 @@ class FeiyuCoverPlugin(MaiBotPlugin):
     async def jingge_send(self, job_id: str, stream_id: str,
                           group_id: str = "", user_id: str = "",
                           platform: str = "", deliver_mode: str = "") -> dict[str, Any]:
+        if not job_id.strip() or not stream_id.strip():
+            return {"ok": False, "error": "任务号与目标会话不能为空"}
         try:
             resp = await self._client().get(f"/jobs/{job_id}", timeout=6.0)
             resp.raise_for_status()
             data = resp.json()
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": f"读取任务信息失败：{exc}"}
-        # 语音分段发送可能需数秒，后台执行避免触碰宿主 WebUI 10 秒 RPC 超时上限
-        self._spawn(self._deliver(job_id, data, {
+            self.ctx.logger.warning("读取待发送曲目信息失败：%s", type(exc).__name__)
+            return {"ok": False, "error": "读取任务信息失败，请稍后重试"}
+        if data.get("status") != "done":
+            return {"ok": False, "error": "任务尚未完成，无法发送"}
+        if not hasattr(self, "_manual_deliveries"):
+            self._manual_deliveries = {}
+        key = (job_id, stream_id, self._normalize_deliver_mode(deliver_mode or self.config.cover.deliver_mode))
+        if key in self._manual_deliveries:
+            return {"ok": True, "message": "该成品正在向目标会话发送，请勿重复提交"}
+        self._manual_deliveries[key] = "sending"
+        record = {
             "stream_id": stream_id,
             "group_id": group_id,
             "user_id": user_id,
             "platform": (platform or "").strip(),
             "song": data.get("song", ""),
             "deliver_mode": (deliver_mode or "").strip(),
-        }))
+        }
+        async def send_once():
+            try:
+                await self._deliver(job_id, data, record)
+            finally:
+                self._manual_deliveries.pop(key, None)
+        self._spawn(send_once())
         return {"ok": True, "message": "正在发送到目标会话"}
 
     @API("jingge_studio_status", description="查询干声工坊（人声分离与训练）状态与素材库")
@@ -2022,8 +2956,13 @@ class FeiyuCoverPlugin(MaiBotPlugin):
             for stream, _, _, _ in self._audio_cache.values():
                 stream.close()
             self._audio_cache.clear()
-        # 等待已经发起的启动操作，避免进程尚未监听便尝试关闭。
+        # 等待已经发起的启动与更新事务完成提交或安全回滚，避免卸载中途撕裂磁盘写盘
+        if self._update_task is not None and not self._update_task.done():
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(asyncio.shield(self._update_task), timeout=25.0)
         async with self._get_start_lock():
+            pass
+        async with self._get_update_lock():
             pass
         for task in list(self._tasks):
             task.cancel()
@@ -2191,10 +3130,27 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         return ""
 
     @staticmethod
-    def _should_use_qq_master(platform: str) -> bool:
-        """仅对 QQ 系平台（含未知兜底）启用 SILK v3 防 AGC 抽吸母带；Telegram/Discord 等保留 44.1kHz 高保真。"""
-        p = (platform or "").strip().lower()
-        return (not p) or p in ("qq", "qq_official", "onebot", "napcat", "snowluma")
+    def _normalize_delivery_platform(platform: str) -> str:
+        """仅用于选择媒体格式，实际消息路由始终由宿主按 stream_id 决定。"""
+        name = (platform or "").strip().lower().replace("-", "_")
+        if name == "qq":
+            return "qq"
+        if name in ("qq_official", "qq_official_adapter", "qq_official_gateway"):
+            return "qq_official"
+        if name in ("onebot", "onebot11", "onebot_v11", "napcat", "napcat_adapter",
+                    "snowluma", "snowluma_adapter", "snowluma_gateway"):
+            return "onebot"
+        if name in ("telegram", "tg", "telegram_adapter", "telegram_gateway"):
+            return "telegram"
+        if name in ("weixin_clawbot", "wechat_clawbot", "clawbot",
+                    "weixin_clawbot_adapter", "weixin_clawbot_gateway"):
+            return "weixin_clawbot"
+        return ""
+
+    @classmethod
+    def _should_use_qq_master(cls, platform: str) -> bool:
+        """仅对已知 QQ 系平台启用 SILK v3 防 AGC 抽吸母带。"""
+        return cls._normalize_delivery_platform(platform) in ("qq", "qq_official", "onebot")
 
     async def _check_scope(self, stream_id: str, kwargs: dict[str, Any]) -> tuple[bool, str]:
         """校验当前会话是否符合插件设置里的群聊/私聊开关与黑白名单规则（兼容多平台 ID 与 Telegram 话题）。"""
@@ -2358,13 +3314,17 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         if not allowed:
             return {"success": False, "message": reason}
         target_id = (job_id or "").strip()
+        if not stream_id:
+            return {"success": False, "message": "缺少会话信息，无法取消任务"}
         if not target_id:
             for jid, rec in reversed(list(self._pending.items())):
-                if not stream_id or rec.get("stream_id") == stream_id:
+                if rec.get("stream_id") == stream_id:
                     target_id = jid
                     break
         if not target_id:
             return {"success": True, "message": "当前没有正在进行中的翻唱任务。"}
+        if self._pending.get(target_id, {}).get("stream_id") != stream_id:
+            return {"success": False, "message": "只能取消当前会话的翻唱任务"}
         try:
             res = await self.jingge_cancel(target_id)
             return {"success": bool(res.get("ok")), "message": res.get("message") or "已取消翻唱任务"}
@@ -2580,6 +3540,21 @@ class FeiyuCoverPlugin(MaiBotPlugin):
 
     async def _start_quiz(self, stream_id: str, kwargs: dict[str, Any] | None = None,
                           *, force_fresh: bool = False) -> dict[str, Any]:
+        if not hasattr(self, "_quiz_starting"):
+            self._quiz_starting = set()
+        if stream_id in self._quiz_starting or stream_id in self._quiz_preparing:
+            return {"success": False, "message": "正在准备题目，请稍候"}
+        current = self._quizzes.get(stream_id)
+        if current and time.time() - float(current.get("started_at", 0)) < 1800:
+            return {"success": False, "message": "本局尚未结束，请先答题或揭晓答案"}
+        self._quiz_starting.add(stream_id)
+        try:
+            return await self._start_quiz_reserved(stream_id, kwargs, force_fresh=force_fresh)
+        finally:
+            self._quiz_starting.discard(stream_id)
+
+    async def _start_quiz_reserved(self, stream_id: str, kwargs: dict[str, Any] | None = None,
+                                   *, force_fresh: bool = False) -> dict[str, Any]:
         if not self.config.plugin.enabled:
             return {"success": False, "silent": True, "message": "翻唱功能已关闭"}
         if not self.config.features.enable_quiz:
@@ -2590,7 +3565,7 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         if not allowed:
             return {"success": False, "silent": True, "message": reason}
         platform = await self._resolve_platform(stream_id, kwargs)
-        if platform == "weixin_clawbot":
+        if self._normalize_delivery_platform(platform) == "weixin_clawbot":
             return {"success": False, "message": "当前微信适配器（weixin_clawbot）暂不支持发送语音消息，无法开启清唱猜歌。"}
         if stream_id in self._quiz_preparing:
             return {"success": True, "stop_after_execution": True, "message": "正在现学热歌副歌，稍等十几秒马上开唱～"}
@@ -2664,6 +3639,10 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         if not allowed:
             return {"success": False, "silent": True, "message": reason}
         quiz = self._quizzes.get(stream_id)
+        if quiz and time.time() - float(quiz.get("started_at", 0)) > 1800:
+            self._quizzes.pop(stream_id, None)
+            self._save_state()
+            quiz = None
         if not quiz:
             return {"success": True, "reply": "当前没有进行中的猜歌局哦，发「/猜歌」来开一局吧～", "message": "无进行中的猜歌"}
         g = (guess or "").strip()
@@ -2686,7 +3665,6 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         hit = bool(n_guess) and (
             n_guess == n_core
             or n_guess == n_full
-            or (len(n_guess) >= 2 and (n_guess in n_core or n_core in n_guess))
         )
         if hit:
             attempts = int(quiz.get("attempts", 0))
@@ -3024,6 +4002,23 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
 
     # ------------------------------------------------------------ 提交逻辑
     async def _submit(self, song: str, kwargs: dict[str, Any], *, from_tool: bool) -> dict[str, Any]:
+        # Reserve before the first await; independent users/streams remain concurrent.
+        if not hasattr(self, "_submitting"):
+            self._submitting = set()
+        sid = str(kwargs.get("stream_id") or "")
+        uid = self._extract(kwargs, ("user_id", "sender_id", "qq", "operator_id"))
+        keys = {f"stream:{sid}"} if sid else set()
+        if uid:
+            keys.add(f"user:{uid}")
+        if self._submitting.intersection(keys):
+            return {"success": False, "message": "正在提交点歌，请稍候"}
+        self._submitting.update(keys)
+        try:
+            return await self._submit_reserved(song, kwargs, from_tool=from_tool)
+        finally:
+            self._submitting.difference_update(keys)
+
+    async def _submit_reserved(self, song: str, kwargs: dict[str, Any], *, from_tool: bool) -> dict[str, Any]:
         if not self.config.plugin.enabled:
             return {"success": False, "silent": True, "message": "翻唱功能已关闭"}
 
@@ -3049,7 +4044,7 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
         # 冷却：同一用户短时间内只接一单
         cooldown = int(self.config.cover.cooldown_seconds)
         if user_id and cooldown > 0:
-            last = self._cooldown.get(user_id, 0)
+            last = self._cooldown.get(f"{platform}:{user_id}", self._cooldown.get(user_id, 0))
             remain = int(cooldown - (time.time() - last))
             if remain > 0:
                 return {"success": False,
@@ -3057,6 +4052,8 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
 
         # 同一会话已有排队任务时不再叠加
         for existing in self._pending.values():
+            if existing.get("delivery_status") in ("sending", "needs_review") and existing.get("job_id") not in getattr(self, "_watchers", {}):
+                continue
             if stream_id and existing.get("stream_id") == stream_id:
                 return {"success": False,
                         "message": f"《{existing.get('song')}》还在做，等这首出来再点吧"}
@@ -3064,13 +4061,13 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
         # 音色参数：每次点歌现读 voice.json，页面改完保存后下一次就生效
         voice_cfg = self._load_voice()
         pitch_value = kwargs.get("pitch")
-        if pitch_value is None or pitch_value == "":
-            pitch_value = voice_cfg["pitch"]
+        pitch_override = None if (pitch_value is None or pitch_value == "") else pitch_value
         payload: dict[str, Any] = {
             "song": song,
-            "voice": self._voice_body(voice_cfg, pitch_override=pitch_value),
+            "voice": self._voice_body(voice_cfg, pitch_override=pitch_override),
             "requester": nickname,
             "stream_id": stream_id,
+            "dedup_key": uuid.uuid4().hex,
         }
 
         try:
@@ -3082,6 +4079,8 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
                     "message": f"翻唱服务没响应（{exc}）。请确认 API 服务在运行、地址配置正确。"}
 
         job_id = data.get("id", "")
+        if not job_id:
+            return {"success": False, "message": "服务未返回任务号，请到试听工坊确认是否接单后再重试"}
         position = int(data.get("queue_position", 1))
 
         record = {
@@ -3096,17 +4095,18 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             "requester": nickname,
             "voice": payload["voice"],
             "created": time.time(),
+            "deadline": time.time() + int(self.config.cover.max_wait_seconds),
             "announced": False,
         }
         self._pending[job_id] = record
-        self._save_state()
         if user_id:
             now = time.time()
             cooldown_window = int(self.config.cover.cooldown_seconds)
             # 顺手清理过期的冷却记录，避免 _cooldown 随用户数无限增长
             for uid in [k for k, t in self._cooldown.items() if now - t > cooldown_window]:
                 self._cooldown.pop(uid, None)
-            self._cooldown[user_id] = now
+            self._cooldown[f"{platform}:{user_id}"] = now
+        self._save_state()
 
         self._spawn(self._watch(job_id, record))
         self._spawn(self._pet_notify(f"收到点歌！我去准备《{song}》啦～ 🎵", event="happy"))
@@ -3143,7 +4143,25 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
 
     # ------------------------------------------------------------ 后台轮询
     async def _watch(self, job_id: str, record: dict[str, Any]) -> None:
-        deadline = time.time() + int(self.config.cover.max_wait_seconds)
+        if not hasattr(self, "_watchers"):
+            self._watchers = {}
+        self._watchers[job_id] = asyncio.current_task()
+        try:
+            await self._watch_active(job_id, record)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            record["delivery_status"] = "needs_review"
+            record["delivery_error"] = str(exc)
+            self._save_state()
+            self.ctx.logger.exception("任务需要人工确认 %s", job_id)
+        finally:
+            self._watchers.pop(job_id, None)
+
+    async def _watch_active(self, job_id: str, record: dict[str, Any]) -> None:
+        if record.get("delivery_status") in ("sending", "needs_review"):
+            return  # A reload cannot prove whether the previous send reached the adapter.
+        deadline = float(record.get("deadline") or (float(record.get("created") or time.time()) + int(self.config.cover.max_wait_seconds)))
         interval = max(3, int(self.config.cover.poll_interval))
         last_step = ""
 
@@ -3165,19 +4183,21 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
                     if delay:
                         self.ctx.logger.info("[%s] 命中缓存，延迟 %ds 发送成品", job_id, delay)
                         await asyncio.sleep(delay)
+                if self._pending.get(job_id) is not record:
+                    return
+                record["delivery_status"] = "sending"
+                self._save_state()
                 await self._deliver(job_id, data, record)
                 self._pending.pop(job_id, None)
                 self._save_state()
                 return
-            if status in ("failed", "interrupted"):
+            if status in ("failed", "interrupted", "cancelled"):
                 reason = data.get("error") or data.get("message") or "未知原因"
                 # 分离后发现没主唱（伴奏版）→ 自动换下一个搜索结果重试
                 if "没有可用人声" in str(reason):
                     retried = int(record.get("candidate_index") or 0) + 1
                     if retried <= 2:
                         self.ctx.logger.info("第 %d 版是伴奏，换下一个候选", retried)
-                        self._pending.pop(job_id, None)
-                        self._save_state()
                         await self._retry_candidate(record, retried)
                         return
                 if record.get("stream_id"):
@@ -3199,6 +4219,9 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
                 self.ctx.logger.info("[%s] %s", job_id, step)
 
         self.ctx.logger.warning("任务 %s 等待超时", job_id)
+        if record.get("stream_id"):
+            with contextlib.suppress(Exception):
+                await self.ctx.send.text("翻唱等待超时，服务端可能仍在制作，请到试听工坊查询任务状态。", record["stream_id"])
         self._pending.pop(job_id, None)
         self._save_state()
 
@@ -3220,12 +4243,15 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             new_id = data.get("id") or data.get("job_id")
             if not new_id:
                 raise RuntimeError("接口没返回任务号")
-            record = dict(record, candidate_index=index)
+            self._pending.pop(record.get("job_id"), None)
+            record = dict(record, candidate_index=index, job_id=new_id)
             self._pending[new_id] = record
             self._save_state()
             self._spawn(self._watch(new_id, record))
         except Exception as exc:  # noqa: BLE001
             self.ctx.logger.error("换候选重试失败：%s", exc)
+            self._pending.pop(record.get("job_id"), None)
+            self._save_state()
             if record.get("stream_id"):
                 with contextlib.suppress(Exception):
                     await self.ctx.send.text(
@@ -3344,10 +4370,12 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
         b_esc = html_lib.escape((bot_name or "麦弦")[:10])
         pitch_txt = f"智能变调 {pitch:+d}" if pitch != 0 else "原调演绎"
         mode_key = deliver_mode or ("highlight" if highlight else "two_parts")
-        if mode_key == "full_file":
-            mode_txt = "320k 完整音频"
+        if mode_key == "studio":
+            mode_txt = "试听工坊收听"
+        elif mode_key == "full_file":
+            mode_txt = "完整音频"
         elif mode_key == "full_voice":
-            mode_txt = f"整首分段 · 共{expected_parts}段" if expected_parts >= 2 else "整首完整演唱"
+            mode_txt = f"整首分段 · 最多{expected_parts}段" if expected_parts >= 2 else "整首分段演唱"
         elif mode_key == "two_parts":
             mode_txt = "分段演唱 · 前2段"
         else:
@@ -3405,11 +4433,12 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
 .pill.slate{{background:rgba(235,242,252,.94);color:#274C88;border-color:rgba(59,125,216,.28)}}
 .foot{{
   margin-top:3px;padding-top:6px;border-top:1px solid rgba(22,30,46,.08);
-  display:flex;justify-content:space-between;align-items:center;gap:6px;
+  display:flex;justify-content:space-between;align-items:center;gap:8px;
   font-size:10.5px;color:#737E91;white-space:nowrap;
 }}
+.foot .req{{min-width:0;overflow:hidden;text-overflow:ellipsis}}
 .foot b{{color:#334155;font-weight:600}}
-.mono{{font-variant-numeric:tabular-nums;letter-spacing:.15px}}
+.mono{{font-variant-numeric:tabular-nums;letter-spacing:.15px;flex-shrink:0}}
 </style></head><body>
 <div class="card">
   <div class="glow"></div>
@@ -3464,8 +4493,8 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
       <span class="pill slate">{html_lib.escape(pitch_txt)}</span>
     </div>
     <div class="foot">
-      <span>点歌 · <b>{r_esc}</b></span>
-      <span class="mono">{dur_txt} · 44.1kHz</span>
+      <span class="req">点歌 · <b>{r_esc}</b></span>
+      <span class="mono">{dur_txt}</span>
     </div>
   </div>
 </div>
@@ -3508,151 +4537,163 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             img_res = await self.ctx.send.image(str(b64), stream_id)
             return self._send_ok(img_res)
         except Exception as exc:  # noqa: BLE001
-            self.ctx.logger.debug("黑胶单曲卡跳过（宿主渲染不可用）：%s", exc)
+            self.ctx.logger.debug("黑胶单曲卡跳过：%s", type(exc).__name__)
             return False
 
+    async def _send_media_segment(self, segment: dict[str, Any], stream_id: str, title: str) -> bool | None:
+        """宿主确认成功/失败时返回布尔值；回执不确定时不重发媒体。"""
+        try:
+            result = await self.ctx.send.hybrid([segment], stream_id, processed_plain_text=title)
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.logger.warning("媒体发送回执未确认：%s", type(exc).__name__)
+            return None
+        if isinstance(result, dict):
+            flag = result.get("sent", result.get("success"))
+            if flag is True:
+                return True
+            # 宿主有时用 error 包装执行异常，不能确定网关是否已开始发送。
+            return False if flag is False and not result.get("error") else None
+        return result if isinstance(result, bool) else None
+
     async def _send_highlight(self, job_id: str, title: str, stream_id: str,
-                              seconds: int = 58, *, platform: str = "") -> int:
-        """发送 58 秒副歌高潮直出语音条（QQ 走 SILK 防抽吸专调，Telegram/其他平台保留 44.1kHz 高保真）。"""
+                              seconds: int = 58, *, platform: str = "") -> bool | None:
+        """发送副歌高潮语音条；QQ 使用专用母带，Telegram 使用高保真音频。"""
         if not stream_id:
-            return 0
-        for_qq = 1 if self._should_use_qq_master(platform) else 0
+            return False
+        for_qq = int(self._should_use_qq_master(platform))
         try:
             resp = await self._client().get(
                 f"/jobs/{job_id}/highlight",
                 params={"seconds": max(15, min(60, int(seconds))), "for_qq": for_qq},
                 timeout=90.0,
             )
-            if resp.status_code != 200:
-                return 0
-            audio = resp.content
-            segment = {
-                "type": "voice",
-                "data": f"{title} 副歌高潮",
-                "hash": hashlib.sha256(audio).hexdigest(),
-                "binary_data_base64": base64.b64encode(audio).decode("ascii"),
-            }
-            sent = await self.ctx.send.hybrid(
-                [segment], stream_id, processed_plain_text=title,
-            )
-            return 1 if self._send_ok(sent) else 0
+            if resp.status_code != 200 or not resp.content:
+                return False
         except Exception as exc:  # noqa: BLE001
-            self.ctx.logger.warning("副歌高潮发送失败，退回常规分段：%s", exc)
-            return 0
+            self.ctx.logger.warning("读取副歌高潮失败，回退常规分段：%s", type(exc).__name__)
+            return False
+        return await self._send_media_segment(self._voice_segment(resp.content, f"{title} 副歌高潮"), stream_id, title)
+
+    @staticmethod
+    def _voice_segment(audio: bytes, label: str) -> dict[str, str]:
+        return {
+            "type": "voice",
+            "data": label,
+            "hash": hashlib.sha256(audio).hexdigest(),
+            "binary_data_base64": base64.b64encode(audio).decode("ascii"),
+        }
 
     async def _deliver(self, job_id: str, data: dict, record: dict[str, Any]) -> None:
         stream_id = record.get("stream_id") or ""
+        if not stream_id:
+            return
         meta = data.get("meta") or {}
         title = meta.get("title") or record.get("song") or "翻唱"
         requester = str(record.get("nickname") or record.get("requester") or "")
-        platform = str(record.get("platform") or "").strip().lower()
-        if not platform and stream_id:
-            platform = await self._resolve_platform(stream_id, record)
-        deliver_override = str(record.get("deliver_mode") or "").strip()
-        mode_key = self._normalize_deliver_mode(deliver_override or self.config.cover.deliver_mode)
+        # 以目标会话信息为准；会话查不到时才使用调用方或入站消息提供的平台。
+        platform = self._normalize_delivery_platform(
+            await self._resolve_platform(stream_id) or self._platform_from_kwargs(record)
+        )
+        mode = self._normalize_deliver_mode(record.get("deliver_mode") or self.config.cover.deliver_mode)
         max_full_parts = max(2, min(15, int(getattr(self.config.cover, "max_voice_parts", 8) or 8)))
         part_interval = max(0.5, min(10.0, float(getattr(self.config.cover, "voice_part_interval", 1.8) or 1.8)))
-        dur_sec = float(meta.get("duration") or 0.0)
-        est_parts = min(max_full_parts, max(1, int((dur_sec + 59.99) // 60))) if (mode_key == "full_voice" and dur_sec > 0) else 0
+        # 官方与 OneBot 网关都可注册为 qq。普通 qq 无法仅凭会话列表确认文件能力；
+        # 本地 OneBot 网关还可能把不认得的文件负载当作占位文字发出。
+        can_send_file = platform == "qq_official"
+        if platform in ("", "weixin_clawbot"):
+            mode = "studio"
+        elif mode == "full_file" and not can_send_file:
+            mode = "full_voice"
 
-        # Telegram 暂不支持 file 段但支持语音条：选择「完整 MP3 文件」时自动优雅切换为「整首完整分段语音」
-        effective_mode = "full_voice" if (mode_key == "full_file" and platform == "telegram") else mode_key
-
-        # 1. 可选：先发一张黑胶单曲卡（支持所有允许发图的平台；渲染不可用时静默跳过，绝不阻断发歌）
-        await self._send_song_card(
-            meta, title, stream_id, requester,
-            highlight=(effective_mode == "highlight"),
-            deliver_mode=effective_mode,
-            expected_parts=est_parts,
-        )
-
-        # 2. 微信 ClawBot 明确不支持 voice / file 出站，直接给出清晰指引并释放 Planner 记忆
-        if platform == "weixin_clawbot":
-            if stream_id:
-                with contextlib.suppress(Exception):
-                    await self.ctx.send.text(
-                        f"《{title}》已制作完成。当前微信适配器暂不支持直接发送语音或音频文件，请前往 MaiBot 侧边栏「麦弦 → 试听工坊」在线播放或下载 MP3。",
-                        stream_id,
-                    )
-                await self._append_planner_note(
-                    stream_id,
-                    f"[麦弦翻唱已完成] 《{title}》已生成完毕（当前平台暂不支持语音出站，已提示用户前往试听工坊收听），翻唱队列已空闲。",
-                )
-            return
-
-        # 3. 四档发歌模式与智能兜底链：
-        #    - full_file  : 直接发完整 MP3 文件 → 失败回退整首分段语音 → 文本提示
-        #    - full_voice : 按 60 秒连续发完整首（受 max_voice_parts 护栏保护）→ 失败降级完整文件 → 文本提示
-        #    - two_parts  : 从头连发前 2 段×60 秒 → 失败降级完整文件 → 文本提示
-        #    - highlight  : 58 秒副歌高潮直出 → 失败回退前 2 段 → 完整文件 → 文本提示
-        if effective_mode == "full_file":
-            if await self._send_file(job_id, title, stream_id, platform=platform):
-                self._spawn(self._pet_notify(f"《{title}》完整音频发好啦，快去听听看！✨", event="happy"))
-                await self._append_planner_note(
-                    stream_id,
-                    f"[麦弦翻唱已完成并发送] 《{title}》已经唱完并以完整 MP3 音频文件发到会话中，当前翻唱队列已空闲，可随时继续点歌。",
-                )
-                return
-            self.ctx.logger.warning("完整文件发送失败 (platform=%s)，回退为整首分段语音：%s", platform or "unknown", job_id)
-            sent = await self._send_voice_parts(
-                job_id, title, stream_id, platform=platform,
-                max_parts=max_full_parts, interval=part_interval,
+        if platform:
+            await self._send_song_card(
+                meta, title, stream_id, requester,
+                deliver_mode=mode, expected_parts=max_full_parts if mode == "full_voice" else 0,
             )
-            if sent > 0:
-                self._spawn(self._pet_notify(f"《{title}》唱好啦，快去听听看！✨", event="happy"))
-                await self._append_planner_note(
-                    stream_id,
-                    f"[麦弦翻唱已完成并发送] 《{title}》已经唱完并以整首分段语音（共 {sent} 段）发到会话中，当前翻唱队列已空闲，可随时继续点歌或重唱。",
-                )
-                return
-        else:
-            sent = 0
-            if effective_mode == "highlight":
-                sent = await self._send_highlight(job_id, title, stream_id, seconds=58, platform=platform)
-                if sent <= 0:
-                    sent = await self._send_voice_parts(
-                        job_id, title, stream_id, platform=platform,
-                        max_parts=2, interval=part_interval,
-                    )
-            elif effective_mode == "full_voice":
-                sent = await self._send_voice_parts(
-                    job_id, title, stream_id, platform=platform,
-                    max_parts=max_full_parts, interval=part_interval,
+
+        notice = ""
+        delivered = ""
+        uncertain = False
+        parts = None
+        count = 0
+        if mode == "studio":
+            if platform == "weixin_clawbot":
+                notice = (
+                    f"《{title}》已制作完成。当前微信适配器暂不支持直接发送语音或音频文件，"
+                    "请前往 MaiBot 侧边栏「麦弦 → 试听工坊」在线播放或下载 MP3。"
                 )
             else:
-                sent = await self._send_voice_parts(
-                    job_id, title, stream_id, platform=platform,
-                    max_parts=2, interval=part_interval,
-                )
+                notice = f"《{title}》已制作完成。请前往 MaiBot 侧边栏「麦弦 → 试听工坊」在线播放或下载 MP3。"
+        else:
+            primary = False
+            if mode == "full_file":
+                primary = await self._send_file(job_id, title, stream_id, platform=platform)
+                if primary is True:
+                    delivered = "完整 MP3 音频文件"
+            elif mode == "highlight":
+                primary = await self._send_highlight(job_id, title, stream_id, platform=platform)
+                if primary is True:
+                    delivered = "副歌高潮语音条"
+            uncertain = primary is None
 
-            if sent > 0:
-                self._spawn(self._pet_notify(f"《{title}》唱好啦，快去听听看！✨", event="happy"))
-                mode_note = f"整首分段语音（共 {sent} 段）" if effective_mode == "full_voice" else (
-                    f"分段语音（共 {sent} 段）" if sent > 1 else "语音条"
+            if primary is False:
+                parts = await self._send_voice_parts(
+                    job_id, title, stream_id, platform=platform,
+                    max_parts=max_full_parts if mode in ("full_file", "full_voice") else 2,
+                    interval=part_interval,
                 )
-                await self._append_planner_note(
-                    stream_id,
-                    f"[麦弦翻唱已完成并发送] 《{title}》已经唱完并以{mode_note}发到会话中，当前翻唱队列已空闲，可随时继续点歌或重唱。",
-                )
-                return
-            self.ctx.logger.warning("语音条发送失败 (platform=%s)，尝试降级为完整文件：%s", platform or "unknown", job_id)
-            if await self._send_file(job_id, title, stream_id, platform=platform):
-                await self._append_planner_note(
-                    stream_id,
-                    f"[麦弦翻唱已完成并发送] 《{title}》已以音频文件形式发送，当前翻唱队列已空闲，可随时继续点歌。",
-                )
-                return
-        if stream_id:
-            plat_note = f"（当前平台 {platform} 可能不支持语音/音频文件出站）" if platform else ""
-            with contextlib.suppress(Exception):
-                await self.ctx.send.text(
-                    f"《{title}》已唱好，但发送到聊天窗口失败{plat_note}，请前往 MaiBot 侧边栏「麦弦 → 试听工坊」收听或下载。",
-                    stream_id,
-                )
-            await self._append_planner_note(
-                stream_id,
-                f"[麦弦翻唱已结束] 《{title}》已生成但未能发送到当前会话，当前翻唱队列已空闲。",
-            )
+                count = len(parts["sent_indices"])
+                uncertain = parts["status"] == "unconfirmed"
+                if count:
+                    delivered = f"分段语音（已确认 {count} 段）"
+                elif not uncertain and can_send_file and mode != "full_file":
+                    file_sent = await self._send_file(job_id, title, stream_id, platform=platform)
+                    if file_sent is True:
+                        delivered = "完整 MP3 音频文件"
+                    uncertain = file_sent is None
+
+                if self._pending.get(job_id) is record:
+                    record["delivery_result"] = parts
+                    self._save_state()
+
+            if uncertain:
+                if delivered:
+                    notice = f"《{title}》先送出了 {count} 段，后面几段的状态没太确认到，稍后听听看有没有收齐呀。"
+                else:
+                    notice = f"《{title}》已经唱好啦，但刚才发语音的回执没确认到，要是没收到可以再喊我发一次。"
+            elif parts is not None and count and count < parts["requested_parts"]:
+                notice = f"《{title}》刚才有几段没能顺利送出来，先把已经发出的 {count} 段给你听呀～"
+            elif parts is not None and count and parts["truncated"]:
+                # 按配置发完前 2 段（或高潮回退 2 段）属正常预期，静默不发人机尾注；
+                # 仅在整首模式撞到单曲最大段数上限时，给一句自然收尾且不向群友提不可达的后台工坊。
+                if mode in ("full_voice", "full_file"):
+                    notice = f"《{title}》这首有点长，先给你唱前 {count} 段歇口气啦～"
+            elif not delivered:
+                notice = f"《{title}》这次语音没能顺利发出来，稍后再试一次吧～"
+
+        if notice:
+            try:
+                if not self._send_ok(await self.ctx.send.text(notice, stream_id)):
+                    self.ctx.logger.warning("试听工坊提示未确认送达")
+            except Exception as exc:  # noqa: BLE001
+                self.ctx.logger.warning("试听工坊提示未确认送达：%s", type(exc).__name__)
+        if delivered:
+            pet_text = f"《{title}》唱好啦，快去听听看！✨"
+            if delivered == "完整 MP3 音频文件":
+                pet_text = f"《{title}》完整音频发好啦，快去听听看！✨"
+            self._spawn(self._pet_notify(pet_text, event="happy"))
+            result_note = f"已发送{delivered}"
+        elif mode == "studio":
+            result_note = "已生成，可到试听工坊收听或下载"
+        elif uncertain:
+            result_note = "已生成，媒体发送结果未确认"
+        else:
+            result_note = "已生成但未能发送到当前会话"
+        if uncertain and delivered:
+            result_note += "，后续语音发送结果未确认"
+        await self._append_planner_note(
+            stream_id, f"[麦弦翻唱交付记录] 《{title}》{result_note}，当前翻唱队列已空闲，可随时继续点歌。",
+        )
 
     async def _send_voice_parts(
         self,
@@ -3663,14 +4704,15 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
         platform: str = "",
         max_parts: int = 2,
         interval: float = 1.8,
-    ) -> int:
-        """按 60 秒切段连续发送语音条（支持前 2 段或整首完整模式，带防限频间隔与单段瞬时重试）。"""
-        if not stream_id:
-            return 0
+    ) -> dict[str, Any]:
+        """顺序发送单段语音，仅对宿主明确返回失败的当前分段重试一次。"""
         seconds = 60
         limit = max(1, min(15, int(max_parts or 2)))
         gap = max(0.5, min(10.0, float(interval or 1.8)))
-        for_qq = 1 if self._should_use_qq_master(platform) else 0
+        for_qq = int(self._should_use_qq_master(platform))
+        total_parts = parts = 0
+        sent_indices: list[int] = []
+        status = "failed"
         try:
             info = await self._client().get(
                 f"/jobs/{job_id}/voice-info", params={"seconds": seconds}, timeout=30.0,
@@ -3679,86 +4721,71 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             total_parts = max(1, int(info.json().get("parts", 1) or 1))
             parts = min(total_parts, limit)
         except Exception as exc:  # noqa: BLE001
-            self.ctx.logger.warning("获取语音分段信息失败：%s", exc)
-            return 0
+            self.ctx.logger.warning("获取语音分段信息失败：%s", type(exc).__name__)
 
-        ok_count = 0
         for i in range(parts):
             try:
                 resp = await self._client().get(
                     f"/jobs/{job_id}/voice-part/{i}",
                     params={"seconds": seconds, "for_qq": for_qq}, timeout=120.0,
                 )
-                if resp.status_code != 200:
-                    self.ctx.logger.warning("第 %d/%d 段不可用：HTTP %s", i + 1, parts, resp.status_code)
+                if resp.status_code != 200 or not resp.content:
+                    self.ctx.logger.warning("第 %d/%d 段音频不可用：HTTP %s", i + 1, parts, resp.status_code)
                     break
-                audio = resp.content
-                segment = {
-                    "type": "voice",
-                    "data": f"{title} {i+1}/{parts}",
-                    "hash": hashlib.sha256(audio).hexdigest(),
-                    "binary_data_base64": base64.b64encode(audio).decode("ascii"),
-                }
-                sent_ok = False
-                for attempt in range(2):
-                    sent = await self.ctx.send.hybrid(
-                        [segment], stream_id, processed_plain_text=title,
-                    )
-                    if self._send_ok(sent):
-                        sent_ok = True
-                        break
-                    if attempt == 0:
-                        self.ctx.logger.warning("第 %d/%d 段首次发送未成功，1.5 秒后重试：%s", i + 1, parts, sent)
-                        await asyncio.sleep(1.5)
-                if not sent_ok:
-                    self.ctx.logger.warning("第 %d/%d 段重试仍未成功，中止后续分段", i + 1, parts)
-                    break
-                ok_count += 1
-                if i < parts - 1:
-                    await asyncio.sleep(gap)   # 段间留出安全间隔，避免触发平台限频与语音条乱序
             except Exception as exc:  # noqa: BLE001
-                self.ctx.logger.error("第 %d/%d 段失败：%s", i + 1, parts, exc)
+                self.ctx.logger.warning("读取第 %d/%d 段音频失败：%s", i + 1, parts, type(exc).__name__)
                 break
+            segment = self._voice_segment(resp.content, f"{title} {i+1}/{parts}")
+            sent = await self._send_media_segment(segment, stream_id, title)
+            if sent is False:
+                self.ctx.logger.warning("第 %d/%d 段首次发送未成功，1.5 秒后重试", i + 1, parts)
+                await asyncio.sleep(1.5)
+                sent = await self._send_media_segment(segment, stream_id, title)
+            if sent is None:
+                status = "unconfirmed"
+                break
+            if sent is False:
+                self.ctx.logger.warning("第 %d/%d 段重试仍未成功，中止后续分段", i + 1, parts)
+                break
+            sent_indices.append(i)
+            if i < parts - 1:
+                await asyncio.sleep(gap)
 
-        if ok_count:
+        if sent_indices:
             self.ctx.logger.info(
-                "语音条发送完成：%d/%d 段（全曲共 %d 段，上限 %d，platform=%s）",
-                ok_count, parts, total_parts, limit, platform or "unknown",
+                "语音条已确认发送：%d/%d 段（全曲共 %d 段，上限 %d，platform=%s）",
+                len(sent_indices), parts, total_parts, limit, platform,
             )
-        return ok_count
+            if status != "unconfirmed":
+                status = "complete" if len(sent_indices) == total_parts else "partial"
+        return {"total_parts": total_parts, "requested_parts": parts, "sent_indices": sent_indices,
+                "truncated": parts < total_parts, "status": status}
 
-    async def _send_file(self, job_id: str, title: str, stream_id: str, *, platform: str = "") -> bool:
-        """降级发送完整音频文件：兼容 OneBot/NapCat（URL）与 QQ 官方机器人（Base64），跳过不支持 file 段的平台。"""
-        if not stream_id:
+    async def _send_file(self, job_id: str, title: str, stream_id: str, *, platform: str = "") -> bool | None:
+        """用 QQ 官方网关支持的内联 MP3 负载发送，不转发后端 URL。"""
+        if not stream_id or self._normalize_delivery_platform(platform) != "qq_official":
             return False
-        if (platform or "").strip().lower() in ("telegram", "weixin_clawbot"):
-            return False
-        base = (self.config.cover.api_base or "").rstrip("/")
-        if not base:
-            return False
-        safe_title = "".join(ch for ch in title if ch not in '\\/:*?"<>|')[:32] or "cover"
-        file_data: dict[str, Any] = {
-            "name": f"{safe_title}.mp3",
-            "url": f"{base}/jobs/{job_id}/audio",
-            "mime_type": "audio/mpeg",
-        }
-        # 音频 <= 10 MB 时附带 base64（约 13.3 MB，安全低于 MaiBot 15 MiB IPC 上限），兼容 QQ 官方机器人
-        with contextlib.suppress(Exception):
-            raw = await self._download_audio(job_id)
-            if raw:
-                file_data["size"] = str(len(raw))
-                if len(raw) <= 10 * 1024 * 1024:
-                    file_data["base64"] = base64.b64encode(raw).decode("ascii")
-        segment = {"type": "file", "data": file_data}
+        safe_title = "".join(ch for ch in title if ch not in '\\/:*?"<>|' and ord(ch) >= 32).strip()[:32] or "cover"
         try:
-            sent = await self.ctx.send.hybrid([segment], stream_id, processed_plain_text=safe_title)
-            ok = self._send_ok(sent)
-            if ok:
-                self.ctx.logger.info("完整文件已发送")
-            return ok
+            raw = bytearray()
+            async with self._client().stream("GET", f"/jobs/{job_id}/audio", timeout=120.0) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    # 10 MiB 音频的 Base64 低于宿主 15 MiB IPC 上限。
+                    if len(raw) + len(chunk) > 10 * 1024 * 1024:
+                        self.ctx.logger.warning("完整文件超过会话传输上限，请使用试听工坊下载")
+                        return False
+                    raw.extend(chunk)
+            if not raw:
+                return False
         except Exception as exc:  # noqa: BLE001
-            self.ctx.logger.error("完整文件发送失败：%s", exc)
+            self.ctx.logger.warning("完整文件读取失败：%s", type(exc).__name__)
             return False
+        segment = {"type": "file", "data": {
+            "name": f"{safe_title}.mp3", "mime_type": "audio/mpeg", "size": str(len(raw)),
+            "base64": base64.b64encode(raw).decode("ascii"),
+        }}
+        return await self._send_media_segment(segment, stream_id, safe_title)
 
     async def _download_audio(self, job_id: str) -> bytes:
         resp = await self._client().get(f"/jobs/{job_id}/audio", timeout=120.0)
@@ -3769,7 +4796,11 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        def completed(done):
+            self._tasks.discard(done)
+            if not done.cancelled() and done.exception() is not None:
+                self.ctx.logger.error("后台任务失败: %s", done.exception())
+        task.add_done_callback(completed)
 
     @staticmethod
     def _group_id(kwargs: dict[str, Any]) -> str:

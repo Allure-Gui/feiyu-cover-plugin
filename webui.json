@@ -77,6 +77,24 @@
             }
           }
         },
+        "comparison": {
+          "api": "jingge_comparison",
+          "parameters": {
+            "job_id": {"type": "string", "required": true, "max_length": 12},
+            "start_ms": {"type": "integer", "required": true, "minimum": 0, "maximum": 3600000},
+            "seconds": {"type": "integer", "required": true, "minimum": 5, "maximum": 15}
+          }
+        },
+        "comparisonAudio": {
+          "api": "jingge_comparison_audio",
+          "parameters": {
+            "job_id": {"type": "string", "required": true, "max_length": 12},
+            "start_ms": {"type": "integer", "required": true, "minimum": 0, "maximum": 3600000},
+            "seconds": {"type": "integer", "required": true, "minimum": 5, "maximum": 15},
+            "track": {"type": "string", "required": true, "max_length": 12},
+            "chunk": {"type": "integer", "required": true, "minimum": 0, "maximum": 99}
+          }
+        },
         "voiceInfo": {
           "api": "jingge_voice_info",
           "parameters": {
@@ -103,8 +121,20 @@
         "cacheStats": {
           "api": "jingge_cache_stats"
         },
+        "libraryPinned": {
+          "api": "jingge_library_list"
+        },
         "studioStatus": {
           "api": "jingge_studio_status"
+        },
+        "apiUpdateCheck": {
+          "api": "jingge_api_update_check",
+          "parameters": {
+            "refresh": {
+              "type": "boolean",
+              "required": false
+            }
+          }
         },
         "audio": {
           "api": "jingge_audio",
@@ -151,6 +181,16 @@
         },
         "unload": {
           "api": "jingge_unload"
+        },
+        "setCompute": {
+          "api": "jingge_set_compute",
+          "parameters": {
+            "profile": {
+              "type": "string",
+              "required": true,
+              "choices": ["eco", "balanced", "turbo"]
+            }
+          }
         },
         "cancel": {
           "api": "jingge_cancel",
@@ -396,6 +436,26 @@
         },
         "studioCancel": {
           "api": "jingge_studio_cancel"
+        },
+        "libraryPin": {
+          "api": "jingge_library_pin",
+          "parameters": {
+            "job_id": { "type": "string", "required": false, "max_length": 64 },
+            "sep_key": { "type": "string", "required": false, "max_length": 64 }
+          }
+        },
+        "libraryUnpin": {
+          "api": "jingge_library_unpin",
+          "parameters": {
+            "target": { "type": "string", "required": true, "max_length": 64 }
+          }
+        },
+        "apiUpdateRun": {
+          "api": "jingge_api_update_run",
+          "parameters": {
+            "target_tag": { "type": "string", "required": false, "max_length": 40 },
+            "force": { "type": "boolean", "required": false }
+          }
         }
       }
     }

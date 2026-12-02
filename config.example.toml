@@ -31,3 +31,15 @@ cache_deliver_delay = 3
 # （可选进阶）如需完全自定义启动/停止 shell 命令，可取消注释填写；留空由上方「API 文件夹路径」自动处理
 # api_start_cmd = ""
 # api_stop_cmd = ""
+
+[features]
+enable_quiz = true           # 启用清唱猜歌与群排行榜（/猜歌、/猜、/揭晓答案、/猜歌排行榜）
+enable_desktop_pet = true    # 启用 MaiBot 桌宠联动
+
+[scope]
+allow_group = true           # 允许在群聊中使用
+allow_private = true         # 允许在私聊中使用
+group_list_mode = "不限制"   # "不限制" | "仅白名单" | "排除黑名单"
+group_list = []              # 群号列表，例如 ["123456789"]
+private_list_mode = "不限制" # "不限制" | "仅白名单" | "排除黑名单"
+private_list = []            # 私聊用户 ID 列表
