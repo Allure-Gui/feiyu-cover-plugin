@@ -393,6 +393,7 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         self._native_save_active: dict[str, Any] | None = None
         self._native_save_states: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, dict[str, Any]] = {}
+        self._recent_done: dict[str, dict[str, Any]] = {}  # stream_id -> 当前会话最近完成交付的翻唱摘要
         self._cooldown: dict[str, float] = {}
         self._state_file: Path | None = None
         self._http: httpx.AsyncClient | None = None
@@ -3255,43 +3256,79 @@ class FeiyuCoverPlugin(MaiBotPlugin):
     @Tool(
         "feiyu_cover_status",
         description=(
-            "查询翻唱任务做到哪一步了。群友问「唱好了没」「还要多久」「进度怎么样」时调用。\n"
-            "不传 job_id 会返回最近一个任务的状态，通常够用。\n"
-            "注意：如果返回「没有任务在跑 / 已唱好并发送」，说明成品早就发到群里了，"
+            "查询当前会话的翻唱任务做到哪一步了。群友问「唱好了没」「还要多久」「进度怎么样」时调用。\n"
+            "不传 job_id 会返回当前会话最近一个任务的状态，通常够用；不会查询其他群聊或私聊的任务。\n"
+            "注意：如果返回「没有任务在跑 / 已唱好并发送」，说明成品早就发到当前会话了，"
             "不要理解为失败，也不要向群友道歉说没唱成。"
         ),
         parameters=[
             ToolParameterInfo(
                 name="job_id",
                 param_type=ToolParamType.STRING,
-                description="任务编号，可留空",
+                description="当前会话的任务编号，可留空",
                 required=False,
             ),
         ],
     )
+    @staticmethod
+    def _format_recent_done_message(recent: dict[str, Any], *, explicit_job: bool = False) -> str:
+        title = str(recent.get("title") or "翻唱")
+        prefix = f"当前会话的《{title}》" if explicit_job else f"当前会话最近一次翻唱《{title}》"
+        if recent.get("mode") == "studio" and not recent.get("delivered"):
+            return f"{prefix}已经制作完成（可前往试听工坊收听或下载），目前没有新的任务在跑。"
+        hit = "（这首是现成缓存，早就发到这里了）" if recent.get("cache_hit") else "（成品已经发到这里了）"
+        return f"{prefix}已经唱好并发送了{hit}，目前没有新的任务在跑。"
+
     async def handle_status(self, job_id: str = "", **kwargs: Any) -> dict[str, Any]:
-        if not self._pending:
-            # 没有「进行中」任务 ≠ 失败。成品早就发过的话，要明确说出来，
-            # 否则 planner 会把「无任务中」误读成「唱失败了」，对群里说抱歉。
-            try:
-                recent = await self._client().get("/jobs", timeout=10.0)
-                recent.raise_for_status()
-                jobs = recent.json().get("jobs") or []
-                done = next((j for j in jobs if j.get("status") == "done"), None)
-                if done:
-                    title = (done.get("meta") or {}).get("title") or done.get("song") or "翻唱"
-                    hit = "（这首是现成缓存，早就发到群里了）" if (done.get("meta") or {}).get("cache_hit") else "（成品已经发到群里了）"
-                    return {"success": True,
-                            "message": f"最近一次翻唱《{title}》已经唱好并发送了{hit}，目前没有新的任务在跑。"}
-            except Exception:  # noqa: BLE001
-                pass
-            return {"success": True, "message": "目前没有正在进行的翻唱任务；如果刚点过歌，成品通常几秒内就会发到群里。"}
-        if not job_id:
-            job_id = list(self._pending.keys())[-1]
+        plugin_cfg = getattr(getattr(self, "config", None), "plugin", None)
+        if plugin_cfg is not None and not plugin_cfg.enabled:
+            return {"success": False, "message": "翻唱功能已关闭"}
+        stream_id = str(kwargs.get("stream_id") or "") or self._extract(kwargs, ("stream_id",))
+        allowed, reason = await self._check_scope(stream_id, kwargs)
+        if not allowed:
+            return {"success": False, "message": reason}
+        if not stream_id:
+            return {"success": False, "message": "缺少会话信息，无法查询当前会话的翻唱任务"}
+
+        target_id = (job_id or "").strip()
+        recent_map = getattr(self, "_recent_done", {})
+        recent = recent_map.get(stream_id) if isinstance(recent_map, dict) else None
+        if isinstance(recent, dict) and (time.time() - float(recent.get("finished_at", 0.0))) > 7200:
+            recent_map.pop(stream_id, None)
+            recent = None
+
+        if target_id:
+            rec = self._pending.get(target_id)
+            if rec is None or rec.get("stream_id") != stream_id:
+                if isinstance(recent, dict) and recent.get("job_id") == target_id:
+                    return {
+                        "success": True,
+                        "message": self._format_recent_done_message(recent, explicit_job=True),
+                    }
+                return {"success": False, "message": "只能查询当前会话的翻唱任务"}
+        else:
+            for jid, rec in reversed(list(self._pending.items())):
+                if rec.get("stream_id") == stream_id:
+                    target_id = jid
+                    break
+            if not target_id:
+                if isinstance(recent, dict) and recent.get("title"):
+                    return {
+                        "success": True,
+                        "message": self._format_recent_done_message(recent, explicit_job=False),
+                    }
+                return {
+                    "success": True,
+                    "message": "当前会话目前没有正在进行的翻唱任务；如果刚点过歌，成品通常几秒内就会发到这里。",
+                }
+
         try:
-            data = await self._get_job(job_id)
+            data = await self._get_job(target_id)
         except Exception as exc:  # noqa: BLE001
             return {"success": False, "message": f"查询失败: {exc}"}
+        remote_sid = str(data.get("stream_id") or "") if isinstance(data, dict) else ""
+        if remote_sid and remote_sid != stream_id:
+            return {"success": False, "message": "只能查询当前会话的翻唱任务"}
         return {"success": True, "message": self._describe(data)}
 
     @Tool(
@@ -3579,7 +3616,18 @@ class FeiyuCoverPlugin(MaiBotPlugin):
         except Exception as exc:  # noqa: BLE001
             return {"success": False, "message": f"读取曲库失败：{exc}"}
 
-        done_jobs = [j for j in jobs if j.get("status") == "done" and ((j.get("meta") or {}).get("title") or j.get("song"))]
+        done_jobs = [
+            j
+            for j in jobs
+            if j.get("status") == "done"
+            and ((j.get("meta") or {}).get("title") or j.get("song"))
+            and str((j.get("meta") or {}).get("source") or "").lower() not in ("upload", "local")
+            and (
+                not str(j.get("stream_id") or "")
+                or str(j.get("stream_id") or "") == stream_id
+                or str(j.get("requester") or "") == "quiz"
+            )
+        ]
         seen: set[str] = set()
         pool: list[dict[str, Any]] = []
         for j in done_jobs:
@@ -3635,6 +3683,8 @@ class FeiyuCoverPlugin(MaiBotPlugin):
                                 *, user_id: str = "") -> dict[str, Any]:
         if not self.config.plugin.enabled or not self.config.features.enable_quiz:
             return {"success": False, "silent": True, "message": "清唱猜歌小游戏已关闭"}
+        if not stream_id:
+            return {"success": False, "message": "缺少会话信息"}
         allowed, reason = await self._check_scope(stream_id, kwargs or {})
         if not allowed:
             return {"success": False, "silent": True, "message": reason}
@@ -4691,6 +4741,26 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             result_note = "已生成但未能发送到当前会话"
         if uncertain and delivered:
             result_note += "，后续语音发送结果未确认"
+        if stream_id and (delivered or mode == "studio"):
+            recent_done = getattr(self, "_recent_done", None)
+            if not isinstance(recent_done, dict):
+                recent_done = {}
+                self._recent_done = recent_done
+            recent_done[stream_id] = {
+                "job_id": job_id,
+                "title": title,
+                "cache_hit": bool((data.get("meta") or {}).get("cache_hit")),
+                "mode": mode,
+                "delivered": bool(delivered),
+                "finished_at": time.time(),
+            }
+            if len(recent_done) > 200:
+                oldest = sorted(
+                    recent_done.items(),
+                    key=lambda item: float(item[1].get("finished_at", 0.0)),
+                )[: len(recent_done) - 200]
+                for old_sid, _ in oldest:
+                    recent_done.pop(old_sid, None)
         await self._append_planner_note(
             stream_id, f"[麦弦翻唱交付记录] 《{title}》{result_note}，当前翻唱队列已空闲，可随时继续点歌。",
         )
@@ -4871,15 +4941,22 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             data = json.loads(state_file.read_text(encoding="utf-8"))
             cooldown = data.pop("__cooldown__", {})
             quizzes = data.pop("__quizzes__", {})
+            recent_done = data.pop("__recent_done__", {})
             self._pending = {k: v for k, v in data.items() if isinstance(v, dict)}
             if isinstance(cooldown, dict):
                 self._cooldown = {str(k): float(v) for k, v in cooldown.items()}
+            now = time.time()
             if isinstance(quizzes, dict):
-                now = time.time()
                 self._quizzes = {
                     str(k): v
                     for k, v in quizzes.items()
                     if isinstance(v, dict) and (now - float(v.get("started_at", 0))) <= 1800
+                }
+            if isinstance(recent_done, dict):
+                self._recent_done = {
+                    str(k): v
+                    for k, v in recent_done.items()
+                    if isinstance(v, dict) and (now - float(v.get("finished_at", 0))) <= 7200
                 }
         except (OSError, ValueError) as exc:
             self.ctx.logger.warning("读取任务表失败: %s", exc)
@@ -4893,6 +4970,7 @@ body{{background:transparent;font-family:"PingFang SC","Microsoft YaHei","Hiragi
             payload = dict(self._pending)
             payload["__cooldown__"] = self._cooldown
             payload["__quizzes__"] = self._quizzes
+            payload["__recent_done__"] = self._recent_done
             # 原子写：先写临时文件再替换，避免崩溃时留下半个 json
             tmp = state_file.with_suffix(state_file.suffix + ".tmp")
             tmp.write_text(

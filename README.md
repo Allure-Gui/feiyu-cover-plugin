@@ -7,7 +7,7 @@
   <p>让麦麦不止陪你聊天，还能用自己的声音为你唱歌：群聊点歌、58 秒副歌 / 整首完整语音 / MP3 直发、清唱猜歌，练出专属音色。</p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v0.2.3-3B7DD8?style=for-the-badge&labelColor=24344D" alt="Version v0.2.3">
+    <img src="https://img.shields.io/badge/Version-v0.2.4-3B7DD8?style=for-the-badge&labelColor=24344D" alt="Version v0.2.4">
     <img src="https://img.shields.io/badge/MaiCore-1.4.6+-4FA374?style=for-the-badge&labelColor=24344D" alt="MaiCore 1.4.6+">
     <img src="https://img.shields.io/badge/API-v0.3.2+-E87A64?style=for-the-badge&labelColor=24344D" alt="API v0.3.2+">
     <img src="https://img.shields.io/badge/License-MIT-E8B44C?style=for-the-badge&labelColor=24344D" alt="MIT License">
@@ -61,7 +61,7 @@
 
 ## 主要功能
 
-插件 `0.2.3` 配套 API `0.3.2+`（低版本 API 仅隐藏显卡算力档位切换，不影响基础点歌）。支持 **4 档发歌模式**（58 秒副歌高潮 / 从头前 2 段 / **整首完整分段语音** / **直接发送完整 320k MP3 文件**），并内置整首段数护栏与段间防限频停顿；试听工坊推送会话时亦可按次自由切换发送方式。安装清单声明 MaiCore `1.0.0–1.4.99`、SDK `2.13.0–2.99.99`；设置页状态卡依赖 SDK `2.23+`。
+插件 `0.2.4` 配套 API `0.3.2+`（低版本 API 仅隐藏显卡算力档位切换，不影响基础点歌）。支持 **4 档发歌模式**（58 秒副歌高潮 / 从头前 2 段 / **整首完整分段语音** / **直接发送完整 320k MP3 文件**），并内置整首段数护栏与段间防限频停顿；试听工坊推送会话时亦可按次自由切换发送方式。安装清单声明 MaiCore `1.0.0–1.4.99`、SDK `2.13.0–2.99.99`；设置页状态卡依赖 SDK `2.23+`。
 
 | 模块 | 说明 |
 |---|---|

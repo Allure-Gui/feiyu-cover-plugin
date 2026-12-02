@@ -69,3 +69,141 @@ class JobSafetyTests(unittest.IsolatedAsyncioTestCase):
     async def test_reload_during_send_does_not_resend(self):
         p = SimpleNamespace()
         await _load_method("_watch_active", {"time": time})(p, "j", {"delivery_status": "sending"})
+
+    async def test_status_cross_stream_explicit_job_denied(self):
+        async def allowed(*args): return True, ""
+        async def fail_get(*args): raise AssertionError("must not query job belonging to another stream")
+        p = SimpleNamespace(
+            _pending={"other-job": {"stream_id": "stream-b", "song": "秘密歌"}},
+            _recent_done={"stream-b": {"job_id": "done-b", "title": "私聊歌", "finished_at": time.time()}},
+            _check_scope=allowed,
+            _extract=lambda kw, keys: "",
+            _get_job=fail_get,
+            _describe=lambda data: str(data),
+            _format_recent_done_message=_load_method("_format_recent_done_message"),
+        )
+        method = _load_method("handle_status", {"time": time})
+        r1 = await method(p, "other-job", stream_id="stream-a")
+        self.assertFalse(r1["success"])
+        self.assertNotIn("秘密歌", r1["message"])
+        r2 = await method(p, "done-b", stream_id="stream-a")
+        self.assertFalse(r2["success"])
+        self.assertNotIn("私聊歌", r2["message"])
+
+    async def test_status_without_job_id_filters_by_stream(self):
+        queried = []
+        async def allowed(*args): return True, ""
+        async def get_job(jid):
+            queried.append(jid)
+            return {"status": "running", "song": "群A的歌", "message": "换声中", "progress": 0.5}
+        p = SimpleNamespace(
+            _pending={
+                "job-a": {"stream_id": "stream-a", "song": "群A的歌"},
+                "job-b": {"stream_id": "stream-b", "song": "群B的歌"},
+            },
+            _recent_done={},
+            _check_scope=allowed,
+            _extract=lambda kw, keys: "",
+            _get_job=get_job,
+            _describe=_load_method("_describe"),
+            _format_recent_done_message=_load_method("_format_recent_done_message"),
+        )
+        result = await _load_method("handle_status", {"time": time})(p, stream_id="stream-a")
+        self.assertTrue(result["success"])
+        self.assertEqual(queried, ["job-a"])
+        self.assertIn("群A的歌", result["message"])
+        self.assertNotIn("群B的歌", result["message"])
+
+    async def test_status_idle_does_not_leak_global_jobs(self):
+        async def allowed(*args): return True, ""
+        def fail_client(): raise AssertionError("must not fetch global /jobs in handle_status")
+        p = SimpleNamespace(
+            _pending={"job-b": {"stream_id": "stream-b", "song": "群B的歌"}},
+            _recent_done={"stream-b": {"job_id": "done-b", "title": "群B已完成", "finished_at": time.time()}},
+            _check_scope=allowed,
+            _extract=lambda kw, keys: "",
+            _client=fail_client,
+            _get_job=fail_client,
+            _describe=_load_method("_describe"),
+            _format_recent_done_message=_load_method("_format_recent_done_message"),
+        )
+        result = await _load_method("handle_status", {"time": time})(p, stream_id="stream-a")
+        self.assertTrue(result["success"])
+        self.assertNotIn("群B", result["message"])
+        self.assertIn("当前会话目前没有正在进行的翻唱任务", result["message"])
+
+    async def test_status_idle_returns_same_stream_recent_done(self):
+        async def allowed(*args): return True, ""
+        p = SimpleNamespace(
+            _pending={},
+            _recent_done={
+                "stream-a": {
+                    "job_id": "done-a",
+                    "title": "起风了",
+                    "cache_hit": True,
+                    "mode": "highlight",
+                    "delivered": True,
+                    "finished_at": time.time(),
+                },
+                "stream-s": {
+                    "job_id": "done-s",
+                    "title": "大鱼",
+                    "cache_hit": False,
+                    "mode": "studio",
+                    "delivered": False,
+                    "finished_at": time.time(),
+                },
+            },
+            _check_scope=allowed,
+            _extract=lambda kw, keys: "",
+            _format_recent_done_message=_load_method("_format_recent_done_message"),
+        )
+        method = _load_method("handle_status", {"time": time})
+        r1 = await method(p, stream_id="stream-a")
+        self.assertTrue(r1["success"])
+        self.assertIn("起风了", r1["message"])
+        self.assertIn("现成缓存", r1["message"])
+        r2 = await method(p, "done-s", stream_id="stream-s")
+        self.assertTrue(r2["success"])
+        self.assertIn("大鱼", r2["message"])
+        self.assertIn("试听工坊", r2["message"])
+
+    async def test_status_requires_stream_id_and_scope(self):
+        async def denied(*args): return False, "当前群聊不在翻唱白名单内"
+        async def allowed(*args): return True, ""
+        p_denied = SimpleNamespace(
+            _pending={"job-a": {"stream_id": "stream-a"}},
+            _recent_done={},
+            _check_scope=denied,
+            _extract=lambda kw, keys: "",
+        )
+        r1 = await _load_method("handle_status", {"time": time})(p_denied, stream_id="stream-a")
+        self.assertFalse(r1["success"])
+        self.assertIn("白名单", r1["message"])
+
+        p_no_sid = SimpleNamespace(
+            _pending={"job-a": {"stream_id": "stream-a"}},
+            _recent_done={},
+            _check_scope=allowed,
+            _extract=lambda kw, keys: "",
+        )
+        r2 = await _load_method("handle_status", {"time": time})(p_no_sid)
+        self.assertFalse(r2["success"])
+        self.assertIn("缺少会话信息", r2["message"])
+
+    async def test_status_blocks_remote_stream_mismatch(self):
+        async def allowed(*args): return True, ""
+        async def get_job(jid):
+            return {"status": "running", "song": "越权歌", "stream_id": "stream-b", "progress": 0.4}
+        p = SimpleNamespace(
+            _pending={"job-a": {"stream_id": "stream-a"}},
+            _recent_done={},
+            _check_scope=allowed,
+            _extract=lambda kw, keys: "",
+            _get_job=get_job,
+            _describe=_load_method("_describe"),
+            _format_recent_done_message=_load_method("_format_recent_done_message"),
+        )
+        result = await _load_method("handle_status", {"time": time})(p, "job-a", stream_id="stream-a")
+        self.assertFalse(result["success"])
+        self.assertNotIn("越权歌", result["message"])
